@@ -12,11 +12,27 @@ cp env-sample .env
 
 Set `DB_DIR` in `.env` (e.g. to "./data").
 
+Create a new DB (from v0 to the latest version):
+
 ```
 cargo build
-./target/debug/__workstat_setup_db
+./target/debug/__workstat_setup_db 0
 mv ./data/_new_workstat.db ./data/workstat.db
 ```
+
+## DB versions
+
+The versions are listed at `LATEST_DB_VERSION` in `common-rs/src/db_ws.rs`.
+workstat refuses to start if the DB is not on the latest version.
+
+Update an existing DB from the previous version to the latest (stop workstat first):
+
+```
+./target/debug/__workstat_setup_db
+```
+
+Or with explicit versions: `./target/debug/__workstat_setup_db <from> [<to>]` (`<to>` defaults to the latest version).
+The current DB version is printed before and after the update.
 
 ## Startup
 

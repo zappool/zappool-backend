@@ -46,15 +46,20 @@ pub fn get_db_file(db_file_name: &str, create_mode: bool) -> String {
     dbfile
 }
 
+/// Get the DB update versions from the command line args: [<from> [<to>]].
+/// Default for <to> is default_to (the latest version), for <from> it is the version before <to>.
+/// Returns (to, from).
 pub fn get_db_update_versions_from_args(default_to: u8) -> (u8, u8) {
     let mut vto = default_to;
     let mut vfrom = vto - 1;
 
     let args: Vec<String> = env::args().collect();
-    if args.len() >= 3 {
+    if args.len() >= 2 {
         if let Ok(x) = args[1].parse::<u8>() {
             vfrom = x;
         }
+    }
+    if args.len() >= 3 {
         if let Ok(x) = args[2].parse::<u8>() {
             vto = x;
         }
@@ -75,22 +80,56 @@ pub fn set_current_db_version(conn: &Connection, newver: u8) -> Result<(), Box<d
     Ok(())
 }
 
+/// Check if a table with the given name exists in the DB
+pub fn table_exists(conn: &Connection, table_name: &str) -> Result<bool, Box<dyn Error>> {
+    let cnt = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table_name],
+        |row| row.get::<_, i64>(0),
+    )?;
+    Ok(cnt > 0)
+}
+
+/// Get the current DB version, or None if there is no VERSION table
+/// (an empty DB, or a DB from before versioning was introduced)
+pub fn get_current_db_version_opt(conn: &Connection) -> Result<Option<u8>, Box<dyn Error>> {
+    if !table_exists(conn, "VERSION")? {
+        return Ok(None);
+    }
+    Ok(Some(get_current_db_version(conn)?))
+}
+
+/// Print the current DB version; prints a line also if the version cannot be determined
 pub fn print_current_db_version(dbfile: &str) {
-    if let Ok(conn) = Connection::open_with_flags(dbfile, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-        if let Ok(ver) = get_current_db_version(&conn) {
-            println!("Current DB version: v{ver}  ({dbfile})");
-        }
+    if !fs::exists(dbfile).unwrap_or(false) {
+        println!("Current DB version: none, DB file does not exist  ({dbfile})");
+        return;
+    }
+    match Connection::open_with_flags(dbfile, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Err(e) => println!("Current DB version: unknown, could not open DB: {e}  ({dbfile})"),
+        Ok(conn) => match get_current_db_version_opt(&conn) {
+            Ok(Some(ver)) => println!("Current DB version: v{ver}  ({dbfile})"),
+            Ok(None) => println!("Current DB version: none, no VERSION table  ({dbfile})"),
+            Err(e) => println!("Current DB version: unknown, could not read it: {e}  ({dbfile})"),
+        },
     }
 }
 
 pub fn ensure_db_version(conn: &Connection, expected_ver: u8) -> Result<(), Box<dyn Error>> {
-    let cur_ver = get_current_db_version(conn)?;
-    if cur_ver != expected_ver {
-        return Err(format!(
-            "Invalid DB version, expecting {} actual {}",
-            expected_ver, cur_ver
+    match get_current_db_version_opt(conn)? {
+        None => Err(format!(
+            "Invalid DB version, expecting v{expected_ver}, but there is no VERSION table"
         )
-        .into());
+        .into()),
+        Some(cur_ver) if cur_ver != expected_ver => {
+            Err(format!("Invalid DB version, expecting v{expected_ver} actual v{cur_ver}").into())
+        }
+        Some(_) => Ok(()),
     }
-    Ok(())
+}
+
+/// Check that the DB file has the expected version (opens it read-only)
+pub fn ensure_db_file_version(dbfile: &str, expected_ver: u8) -> Result<(), Box<dyn Error>> {
+    let conn = Connection::open_with_flags(dbfile, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    ensure_db_version(&conn, expected_ver)
 }

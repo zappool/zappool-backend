@@ -1,3 +1,4 @@
+use crate::common_db::{get_current_db_version_opt, table_exists};
 use crate::dto_ws::Work;
 use crate::username::split_full_username;
 
@@ -5,7 +6,38 @@ use rusqlite::{Connection, Row};
 use std::error::Error;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn db_setup_1(conn: &Connection) -> Result<(), Box<dyn Error>> {
+/// Versions:
+/// - v1: original schema. Note: v1 has no VERSION table (versioning came with v2).
+/// - v2: VERSION table introduced, no other schema change.
+pub static LATEST_DB_VERSION: u8 = 2;
+
+/// Create a new DB (vfrom = 0), or update an existing one, from version vfrom to vto.
+pub fn db_setup_from_to(conn: &Connection, vfrom: u8, vto: u8) -> Result<(), Box<dyn Error>> {
+    if vfrom >= vto || vto > LATEST_DB_VERSION {
+        return Err(format!(
+            "Invalid DB update versions, v{vfrom} -> v{vto} (latest v{LATEST_DB_VERSION})"
+        )
+        .into());
+    }
+    println!("Updating workstat DB from v{vfrom} to v{vto}");
+
+    if vfrom <= 0 && vto >= 1 {
+        db_update_0_1(conn)?;
+    }
+    if vfrom <= 1 && vto >= 2 {
+        db_update_1_2(conn)?;
+    }
+
+    Ok(())
+}
+
+/// Create a new DB with the latest version
+pub fn db_setup_latest(conn: &Connection) -> Result<(), Box<dyn Error>> {
+    db_setup_from_to(conn, 0, LATEST_DB_VERSION)
+}
+
+// v1: the original schema (without VERSION table)
+fn db_update_0_1(conn: &Connection) -> Result<(), Box<dyn Error>> {
     // Create table ORUser  (ORiginal User)
     conn.execute(
         "CREATE TABLE ORUSER \
@@ -44,6 +76,28 @@ pub fn db_setup_1(conn: &Connection) -> Result<(), Box<dyn Error>> {
         [],
     )?;
     conn.execute("CREATE INDEX WorkTimeAdd ON WORK (TimeAdd);", [])?;
+
+    // Note: auto commit
+
+    Ok(())
+}
+
+// v2: introduce the VERSION table, no other schema change
+fn db_update_1_2(conn: &Connection) -> Result<(), Box<dyn Error>> {
+    // A v1 DB has the WORK table, but no VERSION table
+    if !table_exists(conn, "WORK")? {
+        return Err("Invalid DB, expecting v1, but there is no WORK table".into());
+    }
+    if let Some(ver) = get_current_db_version_opt(conn)? {
+        return Err(
+            format!("Invalid DB version, expecting v1 (no VERSION table), actual v{ver}").into(),
+        );
+    }
+
+    let _ = conn.execute("CREATE TABLE VERSION (Version INTEGER)", [])?;
+    let _ = conn.execute("INSERT INTO VERSION (Version) VALUES (2)", [])?;
+
+    // Note: auto commit
 
     Ok(())
 }
@@ -233,11 +287,12 @@ pub fn get_work_count(conn: &Connection) -> Result<u32, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common_db::ensure_db_version;
     use rusqlite::Connection;
 
     fn create_test_db(conn: &Connection) -> Result<(), Box<dyn Error>> {
         // Create a test database with WORK table
-        db_setup_1(&conn)?;
+        db_setup_latest(&conn)?;
         conn.execute("INSERT INTO ORUSER (Id, UNameO, UNameO_wrkr, UNameU_wrkr, TimeAdd) VALUES (11, 'uname_o_11', 'wrk11', 'uname_u_11', 100);", [])?;
         conn.execute(
             "INSERT INTO USUSER (Id, UNameU, TimeAdd) VALUES (12, 'uname_u_12', 100);",
@@ -296,5 +351,71 @@ mod tests {
             let count = get_work_after_id(&conn, 0, 1, 2).unwrap();
             assert_eq!(count.iter().len(), 2);
         }
+    }
+
+    #[test]
+    fn test_setup_latest_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_latest(&conn).unwrap();
+        assert_eq!(
+            get_current_db_version_opt(&conn).unwrap(),
+            Some(LATEST_DB_VERSION)
+        );
+    }
+
+    #[test]
+    fn test_setup_v1_has_no_version_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_from_to(&conn, 0, 1).unwrap();
+        assert!(table_exists(&conn, "WORK").unwrap());
+        assert_eq!(get_current_db_version_opt(&conn).unwrap(), None);
+    }
+
+    #[test]
+    fn test_update_1_2_keeps_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_from_to(&conn, 0, 1).unwrap();
+        insert_work_fullname(&conn, "user1.worker1", "upstream1.w1", 131072).unwrap();
+        insert_work_fullname(&conn, "user2", "upstream1.w2", 131072).unwrap();
+
+        db_setup_from_to(&conn, 1, 2).unwrap();
+
+        assert_eq!(get_current_db_version_opt(&conn).unwrap(), Some(2));
+        assert_eq!(get_work_count(&conn).unwrap(), 2);
+    }
+
+    #[test]
+    fn test_update_1_2_fails_on_v2() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_latest(&conn).unwrap();
+        assert!(db_setup_from_to(&conn, 1, 2).is_err());
+        assert_eq!(get_current_db_version_opt(&conn).unwrap(), Some(2));
+    }
+
+    #[test]
+    fn test_update_1_2_fails_on_empty_db() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(db_setup_from_to(&conn, 1, 2).is_err());
+        assert!(!table_exists(&conn, "VERSION").unwrap());
+    }
+
+    #[test]
+    fn test_setup_invalid_versions() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(db_setup_from_to(&conn, 2, 2).is_err());
+        assert!(db_setup_from_to(&conn, 2, 1).is_err());
+        assert!(db_setup_from_to(&conn, 0, LATEST_DB_VERSION + 1).is_err());
+    }
+
+    #[test]
+    fn test_ensure_db_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_from_to(&conn, 0, 1).unwrap();
+        // v1: no VERSION table
+        assert!(ensure_db_version(&conn, LATEST_DB_VERSION).is_err());
+
+        db_setup_from_to(&conn, 1, 2).unwrap();
+        assert!(ensure_db_version(&conn, 2).is_ok());
+        assert!(ensure_db_version(&conn, 3).is_err());
     }
 }
