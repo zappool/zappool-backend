@@ -22,8 +22,6 @@ jobs:
     - name: Build Rust
       run: |
         cargo build
-        # The rest should be also moved to common building
-        cd paycalc-rs && cargo build && cd ..
 
   test:
     name: Test
@@ -37,8 +35,6 @@ jobs:
     - name: Run unit tests
       run: |
         cargo test
-        # The rest should be also moved to common building
-        cd paycalc-rs && cargo test && cd ..
 
   check:
     name: Check fmt, clippy
@@ -50,5 +46,4 @@ jobs:
           components: rustfmt, clippy
       - run: |
           cargo fmt --all -- --check
-          cd paycalc-rs && cargo fmt --all -- --check && cd ..
           # cargo clippy --all-features -- -D warnings

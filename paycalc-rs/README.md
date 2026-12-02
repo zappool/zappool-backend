@@ -8,7 +8,7 @@ Execute payments.
 Build:
 
 ```
-cd paycalc-rs && cargo build && cd ..
+cargo build
 ```
 
 Set up environemnt, DB:
@@ -21,7 +21,7 @@ cp env-sample .env
 Set `DB_DIR` in `.env` (e.g. to "./data").
 
 ```
-./paycalc-rs/target/debug/__setup_db
+./target/debug/__paycalc_setup_db
 mv ./data/_new_paycalc.db ./data/paycalc.db
 ```
 
@@ -29,21 +29,21 @@ Save Nostr secret for zapping:
 
 ```
 cargo build --bin payer_nsec_tool
-./payer/target/debug/payer_nsec_tool --set [--weakpw]
-./payer/target/debug/payer_nsec_tool
+./target/debug/payer_nsec_tool --set [--weakpw]
+./target/debug/payer_nsec_tool
 ```
 
 ## Startup
 
 ```
-./paycalc-rs/target/debug/main
+./target/debug/paycalc
 ```
 
 ## Test
 
 ```
-./paycalc-rs/target/debug/main_list_work
-./paycalc-rs/target/debug/main_dashboard
-cd paycalc-rs && cargo test && cd ..
+./target/debug/paycalc_list_work
+./target/debug/paycalc_dashboard
+cargo test -p paycalc-rs
 ```
 
