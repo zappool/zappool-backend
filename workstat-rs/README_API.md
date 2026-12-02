@@ -44,7 +44,7 @@ This provides a user-friendly form to submit new work items.
     "pool": 1
   }
   ```
-  `pool` is optional: the upstream pool (1: Ocean); default is 1.
+  `pool` is optional: the upstream pool (1: Ocean); default is 1. Unknown pools are rejected (400).
 
 - **Success Response**:
   - **Code**: 201 Created

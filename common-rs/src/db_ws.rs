@@ -14,9 +14,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// - v3: Add column WORK.USPool
 pub static LATEST_DB_VERSION: u8 = 3;
 
-/// Default upstream pool of new work items, if not specified. Valid values: 1: Ocean.
-pub const DEFAULT_POOL: u8 = 1;
-
 /// Create a new DB (vfrom = 0), or update an existing one, from version vfrom to vto.
 pub fn db_setup_from_to(conn: &Connection, vfrom: u8, vto: u8) -> Result<(), Box<dyn Error>> {
     if vfrom >= vto || vto > LATEST_DB_VERSION {
@@ -393,7 +390,7 @@ mod tests {
     fn test_insert_sets_pool() {
         let conn = Connection::open_in_memory().unwrap();
         db_setup_latest(&conn).unwrap();
-        insert_work_fullname(&conn, "user1.worker1", "upstream1.w1", 131072, DEFAULT_POOL).unwrap();
+        insert_work_fullname(&conn, "user1.worker1", "upstream1.w1", 131072, 1).unwrap();
 
         let pool: u8 = conn
             .query_row("SELECT USPool FROM WORK", [], |row| row.get(0))
