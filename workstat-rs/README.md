@@ -45,7 +45,7 @@ The current DB version is printed before and after the update.
 ```
 curl http://localhost:5004/api/ping -H "Content-Type: application/json"
 curl http://localhost:5004/api/work-count -H "Content-Type: application/json"
-curl -X POST http://localhost:5004/api/work-insert -H "Content-Type: application/json" -d '{"uname_o": "user1", "uname_u": "upstream1", "tdiff": 100, "sec": "secret_value"}'
+curl -X POST http://localhost:5004/api/work-insert -H "Content-Type: application/json" -d '{"uname_o": "user1", "uname_u": "upstream1", "tdiff": 100, "sec": "secret_value", "pool": 1}'
 
 ./target/debug/workstat_list
 ```

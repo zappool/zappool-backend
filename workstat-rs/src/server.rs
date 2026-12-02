@@ -38,6 +38,8 @@ struct WorkInsertRequest {
     uname_u: Option<String>,
     tdiff: Option<Value>,
     sec: Option<String>,
+    /// Upstream pool, optional, default is DEFAULT_POOL
+    pool: Option<u8>,
 }
 
 async fn add_work(
@@ -120,7 +122,9 @@ async fn add_work(
         }
     };
 
-    match db_ws::insert_work_fullname(&conn, &uname_o, &uname_u, tdiff) {
+    let pool = data.pool.unwrap_or(db_ws::DEFAULT_POOL);
+
+    match db_ws::insert_work_fullname(&conn, &uname_o, &uname_u, tdiff, pool) {
         Err(e) => {
             println!("Error inserting: {e}");
             (
@@ -130,10 +134,11 @@ async fn add_work(
         }
         Ok(_) => {
             println!(
-                "Inserted work: '{}' '{}' {}",
+                "Inserted work: '{}' '{}' {} {}",
                 shorten_id(&uname_o),
                 shorten_id(&uname_u),
-                tdiff
+                tdiff,
+                pool
             );
             (
                 StatusCode::CREATED,

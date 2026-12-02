@@ -16,14 +16,14 @@ cargo build
 ./target/debug/workstat
 ```
 
-This will start a development server on `http://localhost:5000`.
+This will start a development server on `http://localhost:5004`.
 
 ## Using the API
 
 ### HTML Form Interface
 Access the form interface by navigating to:
 ```
-http://localhost:5000/
+http://localhost:5004/
 ```
 
 This provides a user-friendly form to submit new work items.
@@ -40,9 +40,11 @@ This provides a user-friendly form to submit new work items.
     "uname_o": "original_username",
     "uname_u": "upstream_username",
     "tdiff": 123,
-    "sec": "secret_value"
+    "sec": "secret_value",
+    "pool": 1
   }
   ```
+  `pool` is optional: the upstream pool (1: Ocean); default is 1.
 
 - **Success Response**:
   - **Code**: 201 Created
@@ -75,9 +77,9 @@ This provides a user-friendly form to submit new work items.
 ### Using curl
 
 ```bash
-curl -X POST http://localhost:5000/api/work-insert \
+curl -X POST http://localhost:5004/api/work-insert \
   -H "Content-Type: application/json" \
-  -d '{"uname_o": "user1", "uname_u": "upstream1", "tdiff": 100, "sec": "secret_value"}'
+  -d '{"uname_o": "user1", "uname_u": "upstream1", "tdiff": 100, "sec": "secret_value", "pool": 1}'
 ```
 
 ### Using Python requests
@@ -86,11 +88,12 @@ curl -X POST http://localhost:5000/api/work-insert \
 import requests
 import json
 
-url = "http://localhost:5000/-insert"
+url = "http://localhost:5004/api/work-insert"
 data = {
     "uname_o": "user1",
     "uname_u": "upstream1",
-    "tdiff": 100
+    "tdiff": 100,
+    "pool": 1,
 }
 headers = {"Content-Type": "application/json"}
 

@@ -14,8 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// - v3: Add column WORK.USPool
 pub static LATEST_DB_VERSION: u8 = 3;
 
-/// Upstream pool of new work items. Valid values: 1: Ocean. For now always 1.
-const DEFAULT_POOL: u8 = 1;
+/// Default upstream pool of new work items, if not specified. Valid values: 1: Ocean.
+pub const DEFAULT_POOL: u8 = 1;
 
 /// Create a new DB (vfrom = 0), or update an existing one, from version vfrom to vto.
 pub fn db_setup_from_to(conn: &Connection, vfrom: u8, vto: u8) -> Result<(), Box<dyn Error>> {
@@ -211,6 +211,7 @@ pub fn insert_work_fullname(
     uname_o: &str,
     uname_u: &str,
     tdiff: u32,
+    pool: u8,
 ) -> Result<(), Box<dyn Error>> {
     let (uname_o, uname_o_wrkr) = split_full_username(uname_o);
     let (uname_u, uname_u_wrkr) = split_full_username(uname_u);
@@ -225,10 +226,10 @@ pub fn insert_work_fullname(
         uname_u,
         uname_u_wrkr,
         tdiff,
+        pool,
         time_add,
         time_calc: 0,
         calc_payout: 0,
-        pool: DEFAULT_POOL,
     };
 
     insert_work_raw(conn, w)
@@ -250,7 +251,7 @@ fn work_from_row(row: &Row) -> Result<Work, rusqlite::Error> {
 }
 
 pub fn get_all_work_limit(conn: &Connection, limit: u32) -> Result<Vec<Work>, Box<dyn Error>> {
-    let query_str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout, WORK.USPool \
+    let query_str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.USPool, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout \
         FROM WORK \
         LEFT OUTER JOIN ORUSER ON WORK.UNameO = ORUSER.Id \
         LEFT OUTER JOIN USUSER ON WORK.UNameU = USUSER.Id \
@@ -280,7 +281,7 @@ pub fn get_work_after_id(
     start_time: u32,
     limit: u32,
 ) -> Result<Vec<Work>, Box<dyn Error>> {
-    let query_str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout, WORK.USPool \
+    let query_str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.USPool, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout \
         FROM WORK \
         LEFT OUTER JOIN ORUSER ON WORK.UNameO = ORUSER.Id \
         LEFT OUTER JOIN USUSER ON WORK.UNameU = USUSER.Id \
@@ -392,7 +393,7 @@ mod tests {
     fn test_insert_sets_pool() {
         let conn = Connection::open_in_memory().unwrap();
         db_setup_latest(&conn).unwrap();
-        insert_work_fullname(&conn, "user1.worker1", "upstream1.w1", 131072).unwrap();
+        insert_work_fullname(&conn, "user1.worker1", "upstream1.w1", 131072, DEFAULT_POOL).unwrap();
 
         let pool: u8 = conn
             .query_row("SELECT USPool FROM WORK", [], |row| row.get(0))
@@ -426,10 +427,10 @@ mod tests {
                 "uname_u_12".to_string(),
                 "wrk_u_11".to_string(),
                 131072,
+                2,
                 1004000.0,
                 0,
                 0,
-                2
             )
         );
         // check that time_added varies
