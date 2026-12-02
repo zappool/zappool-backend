@@ -13,6 +13,11 @@ use serde_json::{Value, json};
 use std::{net::SocketAddr, sync::Arc};
 use tokio::sync::oneshot;
 
+/// Default upstream pool of new work items, if not specified. Valid values: 1: Ocean.
+pub(crate) const DEFAULT_POOL: u8 = 1;
+/// The pools accepted for new work items
+pub(crate) const VALID_POOLS: [u8; 1] = [DEFAULT_POOL];
+
 #[derive(Clone, Debug)]
 struct AppState {
     dbfile: String,
@@ -38,6 +43,8 @@ struct WorkInsertRequest {
     uname_u: Option<String>,
     tdiff: Option<Value>,
     sec: Option<String>,
+    /// Upstream pool, optional, default is DEFAULT_POOL
+    pool: Option<Value>,
 }
 
 async fn add_work(
@@ -98,8 +105,39 @@ async fn add_work(
             );
         }
     };
+    let pool: u8 = match data.pool {
+        // If pool is missing, use the default
+        None => DEFAULT_POOL,
+        Some(pool_raw) => match pool_raw
+            .as_u64()
+            .or_else(|| pool_raw.as_str().and_then(|s| s.parse().ok()))
+        {
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "Pool must be an integer"})),
+                );
+            }
+            Some(v) if v > 255 => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "Pool must be a byte"})),
+                );
+            }
+            Some(v) => {
+                let v8 = v as u8;
+                if !VALID_POOLS.contains(&v8) {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"error": format!("Unknown pool {v8}")})),
+                    );
+                }
+                v8
+            }
+        },
+    };
 
-    // println!("Received work: '{}' '{}' {}", shorten_id(&uname_o), shorten_id(&uname_u), tdiff);
+    // println!("Received work: '{}' '{}' {} P{}", shorten_id(&uname_o), shorten_id(&uname_u), tdiff, pool);
 
     if secret != state.api_secret {
         println!("Wrong API secret received!");
@@ -120,7 +158,7 @@ async fn add_work(
         }
     };
 
-    match db_ws::insert_work_fullname(&conn, &uname_o, &uname_u, tdiff) {
+    match db_ws::insert_work_fullname(&conn, &uname_o, &uname_u, tdiff, pool) {
         Err(e) => {
             println!("Error inserting: {e}");
             (
@@ -130,10 +168,11 @@ async fn add_work(
         }
         Ok(_) => {
             println!(
-                "Inserted work: '{}' '{}' {}",
+                "Inserted work: '{}' '{}' {} P{}",
                 shorten_id(&uname_o),
                 shorten_id(&uname_u),
-                tdiff
+                tdiff,
+                pool
             );
             (
                 StatusCode::CREATED,
@@ -180,6 +219,7 @@ struct WorkJson {
     uname_u: String,
     uname_u_wrkr: String,
     tdiff: u32,
+    pool: u8,
     time_add: f64,
     time_calc: u32,
     calc_payout: u32,
@@ -246,6 +286,7 @@ async fn get_work_after_id_handler(
                     uname_u: w.uname_u,
                     uname_u_wrkr: w.uname_u_wrkr,
                     tdiff: w.tdiff,
+                    pool: w.pool,
                     time_add: w.time_add,
                     time_calc: w.time_calc,
                     calc_payout: w.calc_payout,
