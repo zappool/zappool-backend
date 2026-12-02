@@ -1,4 +1,6 @@
-use crate::common_db::{get_current_db_version_opt, table_exists};
+use crate::common_db::{
+    ensure_db_version, get_current_db_version_opt, set_current_db_version, table_exists,
+};
 use crate::dto_ws::Work;
 use crate::username::split_full_username;
 
@@ -9,7 +11,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Versions:
 /// - v1: original schema. Note: v1 has no VERSION table (versioning came with v2).
 /// - v2: VERSION table introduced, no other schema change.
-pub static LATEST_DB_VERSION: u8 = 2;
+/// - v3: Add column WORK.USPool
+pub static LATEST_DB_VERSION: u8 = 3;
+
+/// Upstream pool of new work items. Valid values: 1: Ocean. For now always 1.
+const DEFAULT_POOL: u8 = 1;
 
 /// Create a new DB (vfrom = 0), or update an existing one, from version vfrom to vto.
 pub fn db_setup_from_to(conn: &Connection, vfrom: u8, vto: u8) -> Result<(), Box<dyn Error>> {
@@ -26,6 +32,9 @@ pub fn db_setup_from_to(conn: &Connection, vfrom: u8, vto: u8) -> Result<(), Box
     }
     if vfrom <= 1 && vto >= 2 {
         db_update_1_2(conn)?;
+    }
+    if vfrom <= 2 && vto >= 3 {
+        db_update_2_3(conn)?;
     }
 
     Ok(())
@@ -102,6 +111,25 @@ fn db_update_1_2(conn: &Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// v3: Add WORK.USPool field
+fn db_update_2_3(conn: &Connection) -> Result<(), Box<dyn Error>> {
+    // All or nothing: rolled back if any step fails (on drop without commit)
+    let tx = conn.unchecked_transaction()?;
+
+    // From v2 on there is a VERSION table, check it
+    let _ = ensure_db_version(&tx, 2)?;
+
+    // Upstream Pool, u8. Valid values: 1: Ocean, etc.
+    // Existing rows get the default 1 (Ocean), without rewriting the table
+    let _ = tx.execute("ALTER TABLE WORK ADD USPool INTEGER NOT NULL DEFAULT 1", [])?;
+
+    let _ = set_current_db_version(&tx, 3)?;
+
+    tx.commit()?;
+
+    Ok(())
+}
+
 // Get or insert original username, returns the row Id
 fn get_or_insert_orig_user(
     conn: &Connection,
@@ -171,8 +199,8 @@ pub fn insert_work_raw(conn: &Connection, w: Work) -> Result<(), Box<dyn Error>>
     let user_us_id = get_or_insert_us_user(conn, &w.uname_u, w.time_add)?;
 
     conn.execute(
-        "INSERT INTO WORK (UNameO, UNameU, TDiff, TimeAdd, TimeCalc, CalcPayout) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![user_orig_id, user_us_id, w.tdiff, w.time_add, w.time_calc, w.calc_payout],
+        "INSERT INTO WORK (UNameO, UNameU, TDiff, TimeAdd, TimeCalc, CalcPayout, USPool) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![user_orig_id, user_us_id, w.tdiff, w.time_add, w.time_calc, w.calc_payout, DEFAULT_POOL],
     )?;
 
     Ok(())
@@ -300,9 +328,73 @@ mod tests {
         )?;
         for i in 0..5 {
             let time_add = 1_000_000 + i * 1_000;
+            conn.execute("INSERT INTO WORK (UNameO, UNameU, TDiff, TimeAdd, TimeCalc, CalcPayout, USPool) VALUES (11, 12, 131072, ?1, 0, 0, 1);", [time_add.to_string()])?;
+        }
+        Ok(())
+    }
+
+    /// Insert work items into a DB older than v3 (without the USPool column)
+    fn insert_work_pre_v3(conn: &Connection, count: u32) -> Result<(), Box<dyn Error>> {
+        conn.execute("INSERT INTO ORUSER (Id, UNameO, UNameO_wrkr, UNameU_wrkr, TimeAdd) VALUES (11, 'uname_o_11', 'wrk11', 'uname_u_11', 100);", [])?;
+        conn.execute(
+            "INSERT INTO USUSER (Id, UNameU, TimeAdd) VALUES (12, 'uname_u_12', 100);",
+            [],
+        )?;
+        for i in 0..count {
+            let time_add = 1_000_000 + i * 1_000;
             conn.execute("INSERT INTO WORK (UNameO, UNameU, TDiff, TimeAdd, TimeCalc, CalcPayout) VALUES (11, 12, 131072, ?1, 0, 0);", [time_add.to_string()])?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn test_pool_defaults_to_1() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_latest(&conn).unwrap();
+        // Insert without the USPool column
+        insert_work_pre_v3(&conn, 1).unwrap();
+
+        let pool: u8 = conn
+            .query_row("SELECT USPool FROM WORK", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(pool, 1);
+    }
+
+    #[test]
+    fn test_update_2_3_rolls_back_on_failure() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_from_to(&conn, 0, 2).unwrap();
+        // Make the version update fail, after the ALTER TABLE has succeeded
+        conn.execute_batch(
+            "CREATE TRIGGER VersionNoUpdate BEFORE UPDATE ON VERSION \
+             BEGIN SELECT RAISE(ABORT, 'test: version update blocked'); END;",
+        )
+        .unwrap();
+
+        assert!(db_setup_from_to(&conn, 2, 3).is_err());
+
+        // Nothing changed: no USPool column, still v2
+        let pool_cols: u32 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('WORK') WHERE name = 'USPool'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(pool_cols, 0);
+        assert_eq!(get_current_db_version_opt(&conn).unwrap(), Some(2));
+    }
+
+    #[test]
+    fn test_insert_sets_pool() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_latest(&conn).unwrap();
+        insert_work_fullname(&conn, "user1.worker1", "upstream1.w1", 131072).unwrap();
+
+        let pool: u8 = conn
+            .query_row("SELECT USPool FROM WORK", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(pool, 1);
     }
 
     #[test]
@@ -375,8 +467,7 @@ mod tests {
     fn test_update_1_2_keeps_data() {
         let conn = Connection::open_in_memory().unwrap();
         db_setup_from_to(&conn, 0, 1).unwrap();
-        insert_work_fullname(&conn, "user1.worker1", "upstream1.w1", 131072).unwrap();
-        insert_work_fullname(&conn, "user2", "upstream1.w2", 131072).unwrap();
+        insert_work_pre_v3(&conn, 2).unwrap();
 
         db_setup_from_to(&conn, 1, 2).unwrap();
 
@@ -387,9 +478,43 @@ mod tests {
     #[test]
     fn test_update_1_2_fails_on_v2() {
         let conn = Connection::open_in_memory().unwrap();
-        db_setup_latest(&conn).unwrap();
+        db_setup_from_to(&conn, 0, 2).unwrap();
         assert!(db_setup_from_to(&conn, 1, 2).is_err());
         assert_eq!(get_current_db_version_opt(&conn).unwrap(), Some(2));
+    }
+
+    #[test]
+    fn test_update_2_3_keeps_data_sets_pool() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_from_to(&conn, 0, 2).unwrap();
+        insert_work_pre_v3(&conn, 2).unwrap();
+
+        db_setup_from_to(&conn, 2, 3).unwrap();
+
+        assert_eq!(get_current_db_version_opt(&conn).unwrap(), Some(3));
+        assert_eq!(get_work_count(&conn).unwrap(), 2);
+        let cnt_pool_1: u32 = conn
+            .query_row("SELECT COUNT(*) FROM WORK WHERE USPool = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(cnt_pool_1, 2);
+    }
+
+    #[test]
+    fn test_update_2_3_fails_on_v1() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_from_to(&conn, 0, 1).unwrap();
+        assert!(db_setup_from_to(&conn, 2, 3).is_err());
+        assert_eq!(get_current_db_version_opt(&conn).unwrap(), None);
+    }
+
+    #[test]
+    fn test_update_2_3_fails_on_v3() {
+        let conn = Connection::open_in_memory().unwrap();
+        db_setup_from_to(&conn, 0, 3).unwrap();
+        assert!(db_setup_from_to(&conn, 2, 3).is_err());
+        assert_eq!(get_current_db_version_opt(&conn).unwrap(), Some(3));
     }
 
     #[test]
