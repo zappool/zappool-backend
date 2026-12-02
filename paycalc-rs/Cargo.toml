@@ -11,21 +11,21 @@ rusqlite = "0.37"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [[bin]]
-name = "main"
+name = "paycalc"
 path = "src/main/main.rs"
 
 [[bin]]
-name = "__setup_db"
+name = "__paycalc_setup_db"
 path = "src/__setup_db/main.rs"
 
 [[bin]]
-name = "main_dashboard"
+name = "paycalc_dashboard"
 path = "src/main_dashboard/main.rs"
 
 [[bin]]
-name = "main_list_work"
+name = "paycalc_list_work"
 path = "src/main_list_work/main.rs"
 
 [[bin]]
-name = "main_stats"
+name = "paycalc_stats"
 path = "src/main_stats/main.rs"
