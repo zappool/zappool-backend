@@ -26,7 +26,7 @@ if [ -z "$DB_DIR"]; then
     exit -3
 fi
 
-BACKUP_ROOT="./backup"
+BACKUP_ROOT="../backup"
 
 do_copy()
 {
