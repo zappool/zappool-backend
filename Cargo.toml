@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "common-rs",
+    "dataaccess-rs",
     "paycalc-rs",
     "payer",
     "workstat-rs",

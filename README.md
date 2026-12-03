@@ -17,6 +17,7 @@ Use your BitAxe to generate daily sats ready for zapping!
 ## Components
 
 - [workstat-rs](workstat-rs/README.md): API to store submitted workshares.
+- [dataaccess-rs](dataaccess-rs/README.md): Dashboard page and its data API (statistics on work, users, payments, blocks).
 - [ocean-gateway](ocean-gateway/README.md): Modified datum-gateway. Miners connect to this component, it supplies them with work, and completed work is forwarded to the Ocean pool.
 - [oceanmgr](oceanmgr/README.md): Retrieve and save info from Ocean (rewards, payments)
 - [paycalc-rs](paycalc-rs/README.md): Calculate payments, from work items and block rewards.

@@ -1,0 +1,26 @@
+[package]
+name = "dataaccess-rs"
+version = "1.1.0"
+edition = "2024"
+
+[dependencies]
+common-rs = { path = "../common-rs" }
+axum = "0.7"
+dotenv = "0.15"
+rusqlite = "0.37"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", features = ["json"] }
+serial_test = "3.4"
+tempfile = "3"
+
+[[bin]]
+name = "dataaccess"
+path = "src/main/main.rs"
+
+[[bin]]
+name = "dataaccess_print"
+path = "src/main_print/main.rs"
