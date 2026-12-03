@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <title>ZapPool Dashboard</title>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+        <link rel="stylesheet" href="/static/style.css">
+
+        <script type="module">
+            import * as NostrTools from "https://esm.sh/nostr-tools";
+            // hex -> npub
+            window.nostr_hex_to_npub = (hex_key) => {
+                try {
+                    return NostrTools.nip19.npubEncode(hex_key);
+                } catch (err) {
+                    return null;
+                }
+                // const decoded = NostrTools.nip19.decode(value);
+                // hexField.value = decoded.data;
+            }
+        </script>
+        <script src="/static/script.js"></script>
+    </head>
+    <body onload="init()">
+
+        <header>
+            <div class="header-logo">
+                <!-- > div class="logo-icon">⚡</div -->
+                <div>
+                    <a href="https://zappool.org"><div class="logo-text"><span>ZapPool</span></div></a>
+                </div>
+            </div>
+            <span class="header-subtitle">Dashboard</span>
+            <div class="header-actions">
+                <button class="btn-ghost" onclick="refresh()">↻ Refresh</button>
+            </div>
+        </header>
+
+        <main>
+            <!-- Auth bar -->
+            <div id="not_logged_in_pane" class="auth-bar">
+                <button class="btn-primary" id="loginNostrButton" onclick="login_nostr()">Login with Nostr</button>
+                <button class="btn-secondary" onclick="login_direct()">Login as:</button>
+                <input id="user_input" type="text" placeholder="Enter your username, typically an npub (as used in your miner)">
+            </div>
+
+            <div id="logged_in_pane" class="auth-bar" hidden="true">
+                <div class="user-badge">Logged in as <strong><span id="user_name"></span></strong></div>
+                <button class="btn-secondary" onclick="logout()">Logout</button>
+            </div>
+
+            <div class="toolbar">
+            </div>
+
+            <!-- Dashboard grid -->
+            <div class="dashboard-grid">
+
+                <!-- Work Shares -->
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title">Work Shares</span>
+                        <span class="card-badge">Latest: <b><span id="recent_work_age">—</span></b> s ago</span>
+                    </div>
+                    <div class="card-body">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Period</th>
+                                    <th>Hashrate (TH/s)</th>
+                                    <th>Count</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>5 min</td>
+                                    <td id="hashrate_5min">—</td>
+                                    <td id="work_count_5min">—</td>
+                                </tr>
+                                <tr>
+                                    <td>1 hour</td>
+                                    <td id="hashrate_1hr">—</td>
+                                    <td id="work_count_1hr">—</td>
+                                </tr>
+                                <tr>
+                                    <td>24 hours</td>
+                                    <td id="hashrate_1day">—</td>
+                                    <td id="work_count_1day">—</td>
+                                </tr>
+                                <tr>
+                                    <td>7 days</td>
+                                    <td id="hashrate_7day">—</td>
+                                    <td id="work_count_7day">—</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Users -->
+                <div class="card">
+                    <div class="card-header">
+                        <span class="card-title">Users</span>
+                        <span class="card-badge">Last 7 days</span>
+                    </div>
+                    <div class="card-body">
+                        <div id="user_count_row">
+                            <div class="stat-row">
+                                <span class="stat-label">Users</span>
+                                <span class="stat-value"><span id="user_count">—</span></span>
+                            </div>
+                            <div class="stat-row">
+                                <span class="stat-label">Devices</span>
+                                <span class="stat-value"><span id="device_count">—</span></span>
+                            </div>
+                        </div>
+
+                        <p class="section-label">Top users (7 days)</p>
+                        <table class="data-table" id="top_users_table"></table>
+                    </div>
+                </div>
+
+                <!-- Payments -->
+                <div class="card" id="payments_section">
+                    <div class="card-header">
+                        <span class="card-title">Payments</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="stat-row">
+                            <span class="stat-label">Total sent</span>
+                            <span class="stat-value accent"><span id="paid_total">—</span><span class="stat-unit">sats</span></span>
+                        </div>
+
+                        <p class="section-label">Recent payments</p>
+                        <table class="data-table" id="payments_table"></table>
+                    </div>
+                </div>
+
+                <!-- Blocks Found -->
+                <div class="card" id="blocks_section">
+                    <div class="card-header">
+                        <span class="card-title">Blocks Found</span>
+                        <span class="card-badge">Mother pool</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="stat-row">
+                            <span class="stat-label">Latest block age</span>
+                            <span class="stat-value"><span id="recent_block_age">—</span><span class="stat-unit">hrs</span></span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="stat-label">Earned total</span>
+                            <span class="stat-value accent"><span id="block_earned_total">—</span><span class="stat-unit">sats</span></span>
+                        </div>
+
+                        <p class="section-label">Last 7 days</p>
+                        <div class="stat-row">
+                            <span class="stat-label">Blocks found</span>
+                            <span class="stat-value"><span id="block_count_7d">—</span></span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="stat-label">Earned</span>
+                            <span class="stat-value accent"><span id="block_earned_7d">—</span><span class="stat-unit">sats</span></span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="stat-label">Hash value</span>
+                            <span class="stat-value"><span id="hash_value">—</span><span class="stat-unit">sats/TH/day</span></span>
+                        </div>
+                    </div>
+                </div>
+
+            </div><!-- /dashboard-grid -->
+        </main>
+
+    </body>
+</html>

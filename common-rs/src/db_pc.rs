@@ -15,6 +15,11 @@ pub fn db_setup(conn: &Connection) -> Result<(), Box<dyn Error>> {
     db_setup_from_to(conn, Some(vfrom), Some(vto))
 }
 
+/// Create a new DB with the latest version
+pub fn db_setup_latest(conn: &Connection) -> Result<(), Box<dyn Error>> {
+    db_setup_from_to(conn, Some(0), None)
+}
+
 // Upgrade from an older version, versions have default values
 fn db_setup_from_to(
     conn: &Connection,
@@ -42,8 +47,6 @@ fn db_setup_from_to(
 fn db_update_0_3(conn: &Connection) -> Result<(), Box<dyn Error>> {
     let _ = conn.execute("CREATE TABLE VERSION (Version INTEGER)", [])?;
     let _ = conn.execute("INSERT INTO VERSION (Version) VALUES (3)", [])?;
-
-    let _ = conn.execute("UPDATE VERSION SET Version = 2", [])?;
 
     let _ = conn.execute(
         "CREATE TABLE STATUS ( \
@@ -596,159 +599,159 @@ pub fn work_get_for_estimate_update(
     )
 }
 
-/*
-def work_get_recent(cursor: sqlite3.Cursor) -> Work:
-    list = work_query_custom(cursor, """
-        ORDER BY TimeAdd DESC
-        LIMIT 1
-    """, ())
-    if len(list) >= 1:
-        return list[0]
-    return None
+// Return the most recent work item (by time added), or None if there is none.
+// Note: usernames are not filled (to save on joins)
+pub fn work_get_recent(conn: &Connection) -> Result<Option<Work>, Box<dyn Error>> {
+    let list = _work_query_custom(conn, "ORDER BY TimeAdd DESC LIMIT 1", ())?;
+    Ok(list.into_iter().next())
+}
 
+// Return the most recent work item (by time added) of a user, or None if there is none.
+// Note: usernames are not filled (to save on joins)
+pub fn work_get_user_recent(
+    conn: &Connection,
+    user_id: u32,
+) -> Result<Option<Work>, Box<dyn Error>> {
+    let list = _work_query_custom(
+        conn,
+        "WHERE UNameO == ?1 ORDER BY TimeAdd DESC LIMIT 1",
+        (user_id,),
+    )?;
+    Ok(list.into_iter().next())
+}
 
-def work_get_user_recent(cursor: sqlite3.Cursor, user_id: str) -> Work:
-    list = work_query_custom(cursor, """
-        WHERE UNameO == ?
-        ORDER BY TimeAdd DESC
-        LIMIT 1
-    """, (user_id,))
-    if len(list) >= 1:
-        return list[0]
-    return None
+// Private: a single aggregate value (COUNT or SUM) over the work items in a period
+// [start_time, end_time), optionally only for one user. NULL (e.g. SUM of no rows) is returned as 0.
+fn _work_aggregate_period(
+    conn: &Connection,
+    aggregate_expr: &str,
+    user_id: Option<u32>,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    let value = match user_id {
+        None => conn.query_row(
+            &format!("SELECT {aggregate_expr} FROM WORK WHERE TimeAdd >= ?1 AND TimeAdd < ?2"),
+            (start_time, end_time),
+            |row| row.get::<_, Option<u64>>(0),
+        )?,
+        Some(user_id) => conn.query_row(
+            &format!(
+                "SELECT {aggregate_expr} FROM WORK WHERE UNameO == ?1 AND TimeAdd >= ?2 AND TimeAdd < ?3"
+            ),
+            (user_id, start_time, end_time),
+            |row| row.get::<_, Option<u64>>(0),
+        )?,
+    };
+    Ok(value.unwrap_or(0))
+}
 
+// Return work count for a period
+pub fn work_count_period(
+    conn: &Connection,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    _work_aggregate_period(conn, "COUNT(*)", None, start_time, end_time)
+}
 
-# Return work count for a period
-def work_count_period(cursor: sqlite3.Cursor, start_time: int, end_time: int) -> Work:
-    cursor.execute("""
-        SELECT COUNT(*)
-        FROM WORK
-        WHERE TimeAdd >= ? AND TimeAdd < ?
-    """, (start_time, end_time,))
-    rows = cursor.fetchall()
-    cnt = 0
-    if len(rows) >= 1:
-        if len(rows[0]) >= 1:
-            if rows[0][0] != None:
-                cnt = rows[0][0]
-    return cnt
+// Return work count for a period for a user
+pub fn work_count_user_period(
+    conn: &Connection,
+    user_id: u32,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    _work_aggregate_period(conn, "COUNT(*)", Some(user_id), start_time, end_time)
+}
 
+// Return total work difficulty for a period
+pub fn work_total_diff_period(
+    conn: &Connection,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    _work_aggregate_period(conn, "SUM(TDiff)", None, start_time, end_time)
+}
 
-# Return work count for a period
-def work_count_user_period(cursor: sqlite3.Cursor, user_id: str, start_time: int, end_time: int) -> Work:
-    cursor.execute("""
-        SELECT COUNT(*)
-        FROM WORK
-        WHERE UNameO == ? AND TimeAdd >= ? AND TimeAdd < ?
-    """, (user_id, start_time, end_time,))
-    rows = cursor.fetchall()
-    cnt = 0
-    if len(rows) >= 1:
-        if len(rows[0]) >= 1:
-            if rows[0][0] != None:
-                cnt = rows[0][0]
-    return cnt
+// Return total work difficulty for a period for a user
+pub fn work_total_diff_user_period(
+    conn: &Connection,
+    user_id: u32,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    _work_aggregate_period(conn, "SUM(TDiff)", Some(user_id), start_time, end_time)
+}
 
+// Return user count for a period (distinct)
+pub fn work_user_count_period(
+    conn: &Connection,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    _work_aggregate_period(conn, "COUNT(DISTINCT UNameO)", None, start_time, end_time)
+}
 
-# Return total work difficulty for a period
-def work_total_diff_period(cursor: sqlite3.Cursor, start_time: int, end_time: int) -> Work:
-    cursor.execute("""
-        SELECT SUM(TDiff)
-        FROM WORK
-        WHERE TimeAdd >= ? AND TimeAdd < ?
-    """, (start_time, end_time,))
-    rows = cursor.fetchall()
-    tdiff = 0
-    if len(rows) >= 1:
-        if len(rows[0]) >= 1:
-            if rows[0][0] != None:
-                tdiff = rows[0][0]
-    return tdiff
+// Return device count for a period (distinct)
+pub fn work_device_count_period(
+    conn: &Connection,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    _work_aggregate_period(
+        conn,
+        "COUNT(DISTINCT UNameUWrkr)",
+        None,
+        start_time,
+        end_time,
+    )
+}
 
+// Return device count for a user for period (distinct)
+pub fn work_device_count_user_period(
+    conn: &Connection,
+    user_id: u32,
+    start_time: u32,
+    end_time: u32,
+) -> Result<u64, Box<dyn Error>> {
+    _work_aggregate_period(
+        conn,
+        "COUNT(DISTINCT UNameUWrkr)",
+        Some(user_id),
+        start_time,
+        end_time,
+    )
+}
 
-# Return total work difficulty for a period for a user
-def work_total_diff_user_period(cursor: sqlite3.Cursor, user_id: str, start_time: int, end_time: int) -> Work:
-    cursor.execute("""
-        SELECT SUM(TDiff)
-        FROM WORK
-        WHERE UNameO == ? AND TimeAdd >= ? AND TimeAdd < ?
-    """, (user_id, start_time, end_time,))
-    rows = cursor.fetchall()
-    tdiff = 0
-    if len(rows) >= 1:
-        if len(rows[0]) >= 1:
-            if rows[0][0] != None:
-                tdiff = rows[0][0]
-    return tdiff
-
-
-# Return user count for a period (distinct)
-def work_user_count_period(cursor: sqlite3.Cursor, start_time: int, end_time: int) -> Work:
-    cursor.execute("""
-        SELECT COUNT(DISTINCT UnameO)
-        FROM WORK
-        WHERE TimeAdd >= ? AND TimeAdd < ?
-    """, (start_time, end_time,))
-    rows = cursor.fetchall()
-    cnt = 0
-    if len(rows) >= 1:
-        if len(rows[0]) >= 1:
-            if rows[0][0] != None:
-                cnt = rows[0][0]
-    return cnt
-
-
-# Return top users for a period
-def work_users_in_period(cursor: sqlite3.Cursor, start_time: int, end_time: int) -> list[tuple[str, int]]:
-    cursor.execute("""
-        SELECT USERLOOKUP.String AS User, SUM(WORK.TDiff) AS Diff
-        FROM WORK
-        LEFT OUTER JOIN USERLOOKUP
-        ON WORK.UNameO == USERLOOKUP.Id
-        WHERE WORK.TimeAdd >= ? AND WORK.TimeAdd < ?
-        GROUP BY WORK.UNameO
-        ORDER BY Diff DESC
-        LIMIT 7
-    """, (start_time, end_time,))
-    res = []
-    rows = cursor.fetchall()
-    for r in rows:
-        if len(r) >= 2:
-            res.append([r[0], r[1]])
-    return res
-
-
-# Return device count for a period (distinct)
-def work_device_count_period(cursor: sqlite3.Cursor, start_time: int, end_time: int) -> Work:
-    cursor.execute("""
-        SELECT COUNT(DISTINCT UnameUWrkr)
-        FROM WORK
-        WHERE TimeAdd >= ? AND TimeAdd < ?
-    """, (start_time, end_time,))
-    rows = cursor.fetchall()
-    cnt = 0
-    if len(rows) >= 1:
-        if len(rows[0]) >= 1:
-            if rows[0][0] != None:
-                cnt = rows[0][0]
-    return cnt
-
-
-# Return device count for a user for period (distinct)
-def work_device_count_user_period(cursor: sqlite3.Cursor, user_id: str, start_time: int, end_time: int) -> Work:
-    cursor.execute("""
-        SELECT COUNT(DISTINCT UnameUWrkr)
-        FROM WORK
-        WHERE UNameO == ? AND TimeAdd >= ? AND TimeAdd < ?
-    """, (user_id, start_time, end_time,))
-    rows = cursor.fetchall()
-    cnt = 0
-    if len(rows) >= 1:
-        if len(rows[0]) >= 1:
-            if rows[0][0] != None:
-                cnt = rows[0][0]
-    return cnt
-*/
+// Return the top users for a period: (username, total difficulty), the biggest first, at most `limit`.
+// The username is None if it is not found in USERLOOKUP.
+pub fn work_users_in_period(
+    conn: &Connection,
+    start_time: u32,
+    end_time: u32,
+    limit: u32,
+) -> Result<Vec<(Option<String>, u64)>, Box<dyn Error>> {
+    let mut stmt = conn.prepare(
+        "SELECT USERLOOKUP.String AS User, SUM(WORK.TDiff) AS Diff \
+            FROM WORK \
+            LEFT OUTER JOIN USERLOOKUP \
+            ON WORK.UNameO == USERLOOKUP.Id \
+            WHERE WORK.TimeAdd >= ?1 AND WORK.TimeAdd < ?2 \
+            GROUP BY WORK.UNameO \
+            ORDER BY Diff DESC \
+            LIMIT ?3",
+    )?;
+    let res = stmt
+        .query_map((start_time, end_time, limit), |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<u64>>(1)?.unwrap_or(0),
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(res)
+}
 
 // Get the blocks after a certain time, oldest first.
 // Old time is typically the time of the already processed last block.
@@ -1207,30 +1210,28 @@ pub fn payment_get_all_after_time(
     Ok(res)
 }
 
-/*
-# Get all payments updated after a certain time, for a user
-# Time comparison is strict
-def payment_get_all_after_time_user(conn: sqlite3.Connection, time: int, user_id: int) -> list[tuple[Payment, PayRequest]]:
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT
-        PAYREQ.Id, PAYREQ.MinerId, PAYREQ.ReqAmnt, PAYREQ.PayMethod, PAYREQ.PriId, PAYREQ.ReqTime,
-        PAYMENT.Id, PAYMENT.ReqId, PAYMENT.CreateTime, PAYMENT.Status, PAYMENT.StatusTime, PAYMENT.ErrorCode, PAYMENT.ErrorStr, PAYMENT.RetryCnt, PAYMENT.FailTime, PAYMENT.SeconId, PAYMENT.TertiId, PAYMENT.PaidAmnt, PAYMENT.PaidFee, PAYMENT.PayTime, PAYMENT.PayRef
-        FROM PAYMENT
-        INNER JOIN PAYREQ ON PAYMENT.ReqId = PAYREQ.Id
-        WHERE PAYMENT.StatusTime > ? AND PAYREQ.MinerId == ?
-        ORDER BY PAYMENT.StatusTime ASC
-    """, (time, user_id))
-    rows = cursor.fetchall()
-    res = []
-    for r in rows:
-        if len(r) >= 21:
-            pr = PayRequest(r[0], r[1], r[2], r[3], r[4], r[5])
-            paym = Payment(r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16], r[17], r[18], r[19], r[20])
-            res.append([paym, pr])
-    cursor.close()
-    return res
-*/
+// Get all payments updated after a certain time, for a user (miner)
+// Time comparison is strict
+pub fn payment_get_all_after_time_user(
+    conn: &Connection,
+    time: u32,
+    user_id: u32,
+) -> Result<Vec<(PayRequest, Payment)>, Box<dyn Error>> {
+    let mut stmt = conn.prepare(
+        "SELECT \
+            PAYREQ.Id, PAYREQ.MinerId, PAYREQ.ReqAmnt, PAYREQ.PayMethod, PAYREQ.PriId, PAYREQ.ReqTime, \
+            PAYMENT.Id, PAYMENT.ReqId, PAYMENT.CreateTime, PAYMENT.Status, PAYMENT.StatusTime, PAYMENT.ErrorCode, PAYMENT.ErrorStr, PAYMENT.RetryCnt, PAYMENT.FailTime, PAYMENT.SeconId, PAYMENT.TertiId, PAYMENT.PaidAmnt, PAYMENT.PaidFee, PAYMENT.PayTime, PAYMENT.PayRef \
+            FROM PAYMENT \
+            INNER JOIN PAYREQ ON PAYMENT.ReqId = PAYREQ.Id \
+            WHERE PAYMENT.StatusTime > ?1 AND PAYREQ.MinerId == ?2 \
+            ORDER BY PAYMENT.StatusTime ASC")?;
+    let res = stmt
+        .query_map((time, user_id), |row| _payreq_and_pay_from_raw(row))?
+        .filter(|res| res.is_ok())
+        .map(|res| res.unwrap())
+        .collect::<Vec<(PayRequest, Payment)>>();
+    Ok(res)
+}
 
 // Get all-time payments sum. Only successful payments are included
 pub fn payment_get_total_amount(conn: &Connection) -> Result<(u64, u64), Box<dyn Error>> {
@@ -1250,34 +1251,46 @@ pub fn payment_get_total_amount(conn: &Connection) -> Result<(u64, u64), Box<dyn
     }
 }
 
-/*
-# Get all-time payments sum for user. Only successful payments are included
-def payment_get_total_amount_for_user(conn: sqlite3.Connection, user_id: int) -> tuple[int, int] | None:
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT SUM(PAYMENT.PaidAmnt), SUM(PAYMENT.PaidFee)
-        FROM PAYMENT
-        INNER JOIN PAYREQ ON PAYMENT.ReqId = PAYREQ.Id
-        WHERE PAYMENT.Status == 2
-        AND PAYREQ.MinerId == ?
-    """, (user_id,))
-    rows = cursor.fetchall()
-    # print(rows)
-    if len(rows) >= 1:
-        r = rows[0]
-        if len(r) >= 2:
-            return (int(r[0]), int(r[1]))
-    return None
-*/
+// Get all-time payments sum for a user (miner): (paid amount, paid fee), Msat.
+// Only successful payments are included
+pub fn payment_get_total_amount_for_user(
+    conn: &Connection,
+    user_id: u32,
+) -> Result<(u64, u64), Box<dyn Error>> {
+    let res = conn.query_row(
+        "SELECT SUM(PAYMENT.PaidAmnt), SUM(PAYMENT.PaidFee) \
+        FROM PAYMENT \
+        INNER JOIN PAYREQ ON PAYMENT.ReqId = PAYREQ.Id \
+        WHERE PAYMENT.Status == 2 \
+        AND PAYREQ.MinerId == ?1",
+        (user_id,),
+        |row| {
+            Ok((
+                row.get::<_, Option<u64>>(0)?.unwrap_or(0),
+                row.get::<_, Option<u64>>(1)?.unwrap_or(0),
+            ))
+        },
+    )?;
+    Ok(res)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common_db::get_current_db_version_opt;
     use rusqlite::Connection;
 
     fn create_test_db(conn: &Connection) -> Result<(), Box<dyn Error>> {
         // Create an empty database
         db_update_0_3(conn)?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_setup_latest_version() -> Result<(), Box<dyn Error>> {
+        let conn = Connection::open_in_memory()?;
+        db_setup_latest(&conn)?;
+        assert_eq!(get_current_db_version_opt(&conn)?, Some(LATEST_DB_VERSION));
         Ok(())
     }
 
@@ -1311,6 +1324,176 @@ mod tests {
             assert_eq!(last_workitem_time_retrvd, 3000);
         }
 
+        Ok(())
+    }
+
+    /// Insert a work item, with the given user/worker names, difficulty and time
+    fn insert_test_work(
+        tx: &Transaction,
+        uname_o: &str,
+        uname_u_wrkr: &str,
+        tdiff: u32,
+        time_add: f64,
+    ) -> Result<(), Box<dyn Error>> {
+        let w = Work::new(
+            0,
+            uname_o.to_string(),
+            "wo".to_string(),
+            "upstream".to_string(),
+            uname_u_wrkr.to_string(),
+            0,
+            0,
+            0,
+            0,
+            tdiff,
+            time_add,
+            0,
+            0,
+            "".to_string(),
+            0,
+            0,
+            0,
+            0,
+            0,
+        );
+        let _ = insert_work_struct_nocommit(tx, w)?;
+        Ok(())
+    }
+
+    /// Test DB with work items of 2 users:
+    /// user1: 2 items (devices w1, w2), at 1000 and 2000; user2: 1 item (device w3), at 1500
+    fn create_test_db_with_work(conn: &mut Connection) -> Result<(), Box<dyn Error>> {
+        create_test_db(conn)?;
+        let tx = conn.transaction()?;
+        insert_test_work(&tx, "user1", "w1", 100, 1000.5)?;
+        insert_test_work(&tx, "user2", "w3", 1000, 1500.0)?;
+        insert_test_work(&tx, "user1", "w2", 200, 2000.0)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_work_recent() -> Result<(), Box<dyn Error>> {
+        let mut conn = Connection::open_in_memory()?;
+        create_test_db(&conn)?;
+        assert!(work_get_recent(&conn)?.is_none());
+
+        let tx = conn.transaction()?;
+        insert_test_work(&tx, "user1", "w1", 100, 1000.5)?;
+        insert_test_work(&tx, "user2", "w3", 1000, 1500.0)?;
+        insert_test_work(&tx, "user1", "w2", 200, 2000.0)?;
+        tx.commit()?;
+        let user1 = userlookup_get_id(&conn, "user1")?.unwrap();
+        let user2 = userlookup_get_id(&conn, "user2")?.unwrap();
+
+        let recent = work_get_recent(&conn)?.unwrap();
+        assert_eq!(recent.time_add, 2000.0);
+        assert_eq!(recent.uname_o_id, user1);
+        let recent2 = work_get_user_recent(&conn, user2)?.unwrap();
+        assert_eq!(recent2.time_add, 1500.0);
+        assert_eq!(recent2.tdiff, 1000);
+        assert!(work_get_user_recent(&conn, 999)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn test_work_aggregates_period() -> Result<(), Box<dyn Error>> {
+        let mut conn = Connection::open_in_memory()?;
+        create_test_db_with_work(&mut conn)?;
+        let user1 = userlookup_get_id(&conn, "user1")?.unwrap();
+
+        // all
+        assert_eq!(work_count_period(&conn, 0, 3000)?, 3);
+        assert_eq!(work_total_diff_period(&conn, 0, 3000)?, 1300);
+        assert_eq!(work_user_count_period(&conn, 0, 3000)?, 2);
+        assert_eq!(work_device_count_period(&conn, 0, 3000)?, 3);
+        // period: start inclusive, end exclusive
+        assert_eq!(work_count_period(&conn, 1500, 2000)?, 1);
+        assert_eq!(work_total_diff_period(&conn, 1500, 2000)?, 1000);
+        // empty period: SUM is 0, not an error
+        assert_eq!(work_count_period(&conn, 5000, 6000)?, 0);
+        assert_eq!(work_total_diff_period(&conn, 5000, 6000)?, 0);
+
+        // user
+        assert_eq!(work_count_user_period(&conn, user1, 0, 3000)?, 2);
+        assert_eq!(work_total_diff_user_period(&conn, user1, 0, 3000)?, 300);
+        assert_eq!(work_device_count_user_period(&conn, user1, 0, 3000)?, 2);
+        assert_eq!(work_count_user_period(&conn, user1, 1500, 3000)?, 1);
+        assert_eq!(work_total_diff_user_period(&conn, 999, 0, 3000)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_work_users_in_period() -> Result<(), Box<dyn Error>> {
+        let mut conn = Connection::open_in_memory()?;
+        create_test_db_with_work(&mut conn)?;
+
+        let users = work_users_in_period(&conn, 0, 3000, 7)?;
+        assert_eq!(
+            users,
+            vec![
+                (Some("user2".to_string()), 1000),
+                (Some("user1".to_string()), 300)
+            ]
+        );
+        assert_eq!(work_users_in_period(&conn, 0, 3000, 1)?.len(), 1);
+        assert_eq!(work_users_in_period(&conn, 5000, 6000, 7)?.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_payments_for_user() -> Result<(), Box<dyn Error>> {
+        let mut conn = Connection::open_in_memory()?;
+        create_test_db(&conn)?;
+        let tx = conn.transaction()?;
+        // user 11: one successful (at 100) and one failed (at 200) payment; user 12: one successful (at 300)
+        for (miner_id, status, status_time, paid) in
+            [(11, 2, 100, 5000), (11, 4, 200, 0), (12, 2, 300, 7000)]
+        {
+            let pr = PayRequest::new(
+                -1,
+                miner_id,
+                paid,
+                "NOLN".to_string(),
+                "npub1".to_string(),
+                status_time,
+            );
+            let req_id = payreq_insert_nocommit(&tx, &pr)? as i32;
+            let p = Payment::new(
+                -1,
+                req_id,
+                status_time,
+                status,
+                status_time,
+                0,
+                "".to_string(),
+                0,
+                0,
+                "".to_string(),
+                "".to_string(),
+                paid,
+                if paid > 0 { 10 } else { 0 },
+                status_time,
+                "".to_string(),
+            );
+            let _ = payment_update_or_insert_nocommit(&tx, &p)?;
+        }
+        tx.commit()?;
+
+        assert_eq!(payment_get_total_amount(&conn)?, (12000, 20));
+        assert_eq!(payment_get_total_amount_for_user(&conn, 11)?, (5000, 10));
+        assert_eq!(payment_get_total_amount_for_user(&conn, 12)?, (7000, 10));
+        // no payments: 0, not an error
+        assert_eq!(payment_get_total_amount_for_user(&conn, 99)?, (0, 0));
+
+        let p11 = payment_get_all_after_time_user(&conn, 0, 11)?;
+        assert_eq!(p11.len(), 2);
+        assert_eq!(p11[0].1.status, 2);
+        assert_eq!(p11[1].1.status, 4);
+        // time comparison is strict
+        assert_eq!(payment_get_all_after_time_user(&conn, 100, 11)?.len(), 1);
+        assert_eq!(payment_get_all_after_time_user(&conn, 0, 99)?.len(), 0);
+        assert_eq!(payment_get_all_after_time(&conn, 0)?.len(), 3);
         Ok(())
     }
 }
