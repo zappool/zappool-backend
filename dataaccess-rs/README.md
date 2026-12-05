@@ -31,7 +31,7 @@ All endpoints are `GET`, and return JSON. On error: status 500, `{"error": "..."
 
 - `/api/workstatus[?user=<username>]`: work share counts and hashrates (TH/s) for the last 5 min, 1 hr, 3 hr, 1 day, 7 days; most recent work item; user and device counts (7 days)
 - `/api/users[?debug_fullnames=<n>]`: top users of the last 7 days, as `[username, hashrate]` pairs; usernames are shortened, unless `debug_fullnames` > 1
-- `/api/payments[?user=<username>]`: all-time total paid and fees (sat), and the payments of the last 3 days
+- `/api/payments[?user=<username>]`: all-time total paid and fees (sat), and the payments of the last 3 days, newest first
 - `/api/blockstatus`: most recent block, blocks and earnings of the last 7 days, hash value (sats/TH/day), all-time earnings
 - `/api/blocksrecent`: the blocks of the last 7 days
 

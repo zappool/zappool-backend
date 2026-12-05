@@ -203,7 +203,7 @@ pub struct PaymentsStatus {
     pub total_paid: u64,
     /// All-time total fees, sat (only successful payments)
     pub total_paid_fee: u64,
-    /// Payments of the last 3 days, oldest first
+    /// Payments of the last 3 days, newest first
     pub recent: Vec<PaymentInfo>,
 }
 
@@ -239,8 +239,10 @@ pub fn get_payments_stat(
         ),
     };
 
+    // The DB returns the payments oldest first; list them newest first
     let recent = payments
         .into_iter()
+        .rev()
         .map(|(pr, p)| PaymentInfo {
             time: p.status_time,
             age_hr: (now as f64 - p.status_time as f64) / 3600.0,

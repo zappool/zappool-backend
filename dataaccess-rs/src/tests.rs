@@ -207,7 +207,7 @@ fn test_payments_stat_all() {
     // all-time successful: 1500 + 9000 + 2500 msat
     assert_eq!(p.total_paid, 13);
     assert_eq!(p.total_paid_fee, 3);
-    // last 3 days, oldest first
+    // last 3 days, newest first
     let statuses: Vec<(u64, &str)> = p
         .recent
         .iter()
@@ -215,7 +215,8 @@ fn test_payments_stat_all() {
         .collect();
     // 2500 msat -> 2 sat, 2000 -> 2, 1500 -> 2 (ties to even)
     assert_eq!(statuses, vec![(2, "OK"), (2, "FAILED"), (2, "OK")]);
-    assert_eq!(p.recent[0].age_hr, 24.0);
+    let ages: Vec<f64> = p.recent.iter().map(|r| r.age_hr).collect();
+    assert_eq!(ages, vec![1.0, 2.0, 24.0]);
     assert_eq!(p.recent[1].error, "some error");
     assert_eq!(p.recent[0].pri_id, "npub1re..yz");
 }
@@ -227,8 +228,9 @@ fn test_payments_stat_user() {
     // 1500 + 9000 msat -> 10.5 sat -> 10 (ties to even)
     assert_eq!(p.total_paid, 10);
     assert_eq!(p.recent.len(), 2);
-    assert_eq!(p.recent[0].status, "FAILED");
-    assert_eq!(p.recent[1].status, "OK");
+    // newest first
+    assert_eq!(p.recent[0].status, "OK");
+    assert_eq!(p.recent[1].status, "FAILED");
 }
 
 #[test]
