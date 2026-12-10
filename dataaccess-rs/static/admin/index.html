@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ZapPool admin</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        font-family: system-ui, sans-serif;
+        background: #eef0f3;
+        color: #1b1d21;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #0f1113;
+          color: #e8eaee;
+        }
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="app"></div>
+    </main>
+
+    <script src="dashsnap.iife.js"></script>
+    <script>
+      // Block age comes in seconds (the rule is evaluated on that); show it in hours
+      function formatValue(value, m) {
+        if (m.id === "block-age" && typeof value === "number") {
+          return (value / 3600).toFixed(1) + " h";
+        }
+        if (typeof value === "number") {
+          const v = m.decimals !== undefined ? value.toFixed(m.decimals) : String(value);
+          return m.unit ? v + " " + m.unit : v;
+        }
+        return String(value);
+      }
+
+      DashSnap.createDashboard("#app", "config.json", {
+        updateDocumentTitle: true,
+        formatValue,
+      }).catch((e) => console.error(e));
+    </script>
+  </body>
+</html>

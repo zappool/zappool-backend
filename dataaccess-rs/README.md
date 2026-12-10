@@ -39,6 +39,8 @@ With `user`, the stats are for that user (miner); an unknown username gets the g
 
 The dashboard page is served at `/` and `/user/<username>`; its files are in `static/`, built into the binary.
 
+The admin status page is served at `/admin/`; its files are in `static/admin/` (see `static/admin/README.md`), also built into the binary.
+
 ## Test
 
 ```

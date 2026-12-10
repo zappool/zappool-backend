@@ -1,4 +1,4 @@
-use crate::status;
+use crate::{admin, status};
 
 use common_rs::common::shorten_id;
 
@@ -156,6 +156,7 @@ fn create_app(state: Arc<AppState>) -> Router {
         .route("/api/payments", get(api_payments))
         .route("/api/blockstatus", get(api_blockstatus))
         .route("/api/blocksrecent", get(api_blocksrecent))
+        .merge(admin::routes())
         .with_state(state)
 }
 

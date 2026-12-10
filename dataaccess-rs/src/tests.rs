@@ -349,6 +349,38 @@ async fn test_pages() {
 
 #[tokio::test]
 #[serial]
+async fn test_admin_page() {
+    let (_tmp, server_handle) = make_test_server().await;
+    // `/admin` redirects to `/admin/` (reqwest follows it)
+    for path in ["/admin", "/admin/"] {
+        let response = get(path).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.url().path(), "/admin/");
+        assert!(response.text().await.unwrap().contains("ZapPool admin"));
+    }
+    let response = get("/admin/config.json").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let config: Value = response.json().await.unwrap();
+    // Every source is an API endpoint of this server
+    for m in config["measurements"].as_array().unwrap() {
+        let source = m["source"].as_str().unwrap();
+        assert!(source.starts_with("/api/"), "{source}");
+        assert_eq!(get(source).await.status(), StatusCode::OK);
+    }
+    let response = get("/admin/dashsnap.iife.js").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/javascript")
+    );
+    assert_eq!(get("/admin/other.js").await.status(), StatusCode::NOT_FOUND);
+    server_handle.stop().await;
+}
+
+#[tokio::test]
+#[serial]
 async fn test_api() {
     let (_tmp, server_handle) = make_test_server().await;
 
