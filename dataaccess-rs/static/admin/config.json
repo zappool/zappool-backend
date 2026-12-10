@@ -1,0 +1,42 @@
+{
+  "title": "ZapPool admin",
+  "refreshInterval": 30,
+  "defaults": { "timeout": 10 },
+  "measurements": [
+    {
+      "id": "work-age",
+      "label": "Latest work share age",
+      "group": "Pool",
+      "description": "Seconds since the most recent work share (dataaccess /api/workstatus, recent_age). OK up to 60 s, WARNING up to 300 s.",
+      "source": "/api/workstatus",
+      "field": "recent_age",
+      "unit": "s",
+      "decimals": 0,
+      "rule": { "type": "range", "ok": { "min": 0, "max": 60 }, "warning": { "min": 0, "max": 300 } }
+    },
+    {
+      "id": "hashrate-1day",
+      "label": "Hashrate, 24 hours",
+      "group": "Pool",
+      "description": "Pool hashrate over the last 24 hours (dataaccess /api/workstatus, hashrate_1day, TH/s). OK over 10 TH/s, WARNING over 1 TH/s.",
+      "source": "/api/workstatus",
+      "field": "hashrate_1day",
+      "unit": "TH/s",
+      "decimals": 2,
+      "rule": { "type": "range", "ok": { "min": 10 }, "warning": { "min": 1 } }
+    },
+    {
+      "id": "block-age",
+      "label": "Latest block age",
+      "group": "Pool",
+      "description": "Time since the most recent block (dataaccess /api/blockstatus, recent_age, in seconds). OK up to 12 h, WARNING up to 24 h. No block in the last 7 days counts as ERROR.",
+      "source": "/api/blockstatus",
+      "field": "recent_age",
+      "rule": {
+        "type": "range",
+        "ok": { "min": 0, "max": 43200 },
+        "warning": { "min": 0, "max": 86400 }
+      }
+    }
+  ]
+}
