@@ -18,9 +18,7 @@ ExecStart=/home/ubuntu/zappool/target/debug/dataaccess
 # Process management
 ####################
 
-Type=notify
-NotifyAccess=all
-PIDFile=/run/zappool-dataaccess/zappool-dataaccess.pid
+Type=simple
 
 Restart=on-failure
 TimeoutStartSec=infinity

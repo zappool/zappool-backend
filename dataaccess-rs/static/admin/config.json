@@ -1,6 +1,7 @@
 {
   "title": "ZapPool admin",
   "refreshInterval": 30,
+  "autoRefresh": false,
   "defaults": { "timeout": 10 },
   "measurements": [
     {

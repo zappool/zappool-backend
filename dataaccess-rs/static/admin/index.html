@@ -48,6 +48,7 @@
       DashSnap.createDashboard("#app", "config.json", {
         updateDocumentTitle: true,
         formatValue,
+        labels: { pause: "⏸ Pause", resume: "▶ AutoRefresh" },
       }).catch((e) => console.error(e));
     </script>
   </body>
