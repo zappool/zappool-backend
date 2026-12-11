@@ -9,6 +9,7 @@ It refreshes every 30 seconds.
 | Latest work share age | `/api/workstatus`, `recent_age` (s) | 0–60 s | 61–300 s | over 300 s |
 | Hashrate, 24 hours | `/api/workstatus`, `hashrate_1day` (TH/s) | 10 TH/s or more | 1–10 TH/s | under 1 TH/s |
 | Latest block age | `/api/blockstatus`, `recent_age` (s, shown in hours) | 0–12 h | 12–24 h | over 24 h, or no block in 7 days |
+| Latest payment status | `/api/payments`, `recent[0].status` | `OK` | — | any other status, or no payment in 3 days |
 
 The measurements are in `config.json`.
 

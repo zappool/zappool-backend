@@ -33,6 +33,8 @@
     <script>
       // Block age comes in seconds (the rule is evaluated on that); show it in hours
       function formatValue(value, m) {
+        // No value, e.g. no recent payment
+        if (value === undefined) return "—";
         if (m.id === "block-age" && typeof value === "number") {
           return (value / 3600).toFixed(1) + " h";
         }
