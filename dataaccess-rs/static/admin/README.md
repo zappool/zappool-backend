@@ -2,7 +2,7 @@
 
 A status page for pool admins, built on DashSnap (`dashsnap.iife.js`, copied from the DashSnap build in `dist/`).
 It reads the DataAccess API in the browser and shows each measurement as OK, WARNING or ERROR.
-It refreshes every 30 seconds.
+It loads the values once when opened. Refresh reloads them, and AutoRefresh turns on a refresh every 30 seconds (Pause turns it off again).
 
 | Measurement | Source | OK | WARNING | ERROR |
 |---|---|---|---|---|
