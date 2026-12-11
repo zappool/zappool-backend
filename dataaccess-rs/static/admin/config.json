@@ -37,6 +37,15 @@
         "ok": { "min": 0, "max": 43200 },
         "warning": { "min": 0, "max": 86400 }
       }
+    },
+    {
+      "id": "payment-latest",
+      "label": "Latest payment status",
+      "group": "Payments",
+      "description": "Status of the most recent payment (dataaccess /api/payments, recent[0].status). OK only if it is OK; any other status (FAILED, FAILED_RETRY, IN_PROGRESS, ...) or no payment in the last 3 days is ERROR.",
+      "source": "/api/payments",
+      "field": "recent[0].status",
+      "rule": { "type": "equals", "expected": "OK" }
     }
   ]
 }
