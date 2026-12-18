@@ -4,7 +4,7 @@ use crate::common_db::{
 use crate::dto_ws::Work;
 use crate::username::split_full_username;
 
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use std::error::Error;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -185,7 +185,8 @@ fn get_or_insert_us_user(
     Ok(id)
 }
 
-pub fn insert_work_raw(conn: &Connection, w: Work) -> Result<(), Box<dyn Error>> {
+/// Insert a work item, returns the WORK row Id (w.db_id is ignored)
+pub fn insert_work_raw(conn: &Connection, w: Work) -> Result<i64, Box<dyn Error>> {
     let user_orig_id = get_or_insert_orig_user(
         conn,
         &w.uname_o,
@@ -200,22 +201,35 @@ pub fn insert_work_raw(conn: &Connection, w: Work) -> Result<(), Box<dyn Error>>
         rusqlite::params![user_orig_id, user_us_id, w.tdiff, w.time_add, w.time_calc, w.calc_payout, w.pool],
     )?;
 
-    Ok(())
+    Ok(conn.last_insert_rowid())
 }
 
+/// Insert a work item with the current time, returns the WORK row Id
 pub fn insert_work_fullname(
     conn: &Connection,
     uname_o: &str,
     uname_u: &str,
     tdiff: u32,
     pool: u8,
-) -> Result<(), Box<dyn Error>> {
-    let (uname_o, uname_o_wrkr) = split_full_username(uname_o);
-    let (uname_u, uname_u_wrkr) = split_full_username(uname_u);
+) -> Result<i64, Box<dyn Error>> {
     let time_add = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64();
+    insert_work_fullname_at(conn, uname_o, uname_u, tdiff, pool, time_add)
+}
+
+/// Insert a work item with the given time, returns the WORK row Id
+pub fn insert_work_fullname_at(
+    conn: &Connection,
+    uname_o: &str,
+    uname_u: &str,
+    tdiff: u32,
+    pool: u8,
+    time_add: f64,
+) -> Result<i64, Box<dyn Error>> {
+    let (uname_o, uname_o_wrkr) = split_full_username(uname_o);
+    let (uname_u, uname_u_wrkr) = split_full_username(uname_u);
     let w = Work {
         db_id: 0,
         uname_o,
@@ -231,6 +245,60 @@ pub fn insert_work_fullname(
 
     insert_work_raw(conn, w)
 }
+
+/// The last used WORK Id (from sqlite_sequence), 0 if none yet.
+/// Note: this can be larger than the max Id present (a new shard is seeded with the previous one's last Id).
+pub fn get_last_work_id(conn: &Connection) -> Result<i64, Box<dyn Error>> {
+    let seq: Option<i64> = conn
+        .query_row(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'WORK'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(seq.unwrap_or(0))
+}
+
+/// Set the last used WORK Id (in sqlite_sequence), new Ids will continue after it.
+/// Never decreases it.
+pub fn set_last_work_id(conn: &Connection, last_id: i64) -> Result<(), Box<dyn Error>> {
+    let cur = get_last_work_id(conn)?;
+    if last_id <= cur {
+        return Ok(());
+    }
+    let updated = conn.execute(
+        "UPDATE sqlite_sequence SET seq = ?1 WHERE name = 'WORK'",
+        [last_id],
+    )?;
+    if updated == 0 {
+        conn.execute(
+            "INSERT INTO sqlite_sequence (name, seq) VALUES ('WORK', ?1)",
+            [last_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// The max TimeAdd of the work items, None if there are none
+pub fn get_last_work_time(conn: &Connection) -> Result<Option<f64>, Box<dyn Error>> {
+    let t: Option<f64> = conn.query_row("SELECT MAX(TimeAdd) FROM WORK", [], |row| row.get(0))?;
+    Ok(t)
+}
+
+/// The schema version of a DB: from the VERSION table, or 1 if there is a WORK table but no
+/// VERSION table (v1), or 0 for an empty DB.
+pub fn get_db_version(conn: &Connection) -> Result<u8, Box<dyn Error>> {
+    match get_current_db_version_opt(conn)? {
+        Some(v) => Ok(v),
+        None => Ok(if table_exists(conn, "WORK")? { 1 } else { 0 }),
+    }
+}
+
+/// The common part of work queries, columns in the order expected by work_from_row
+const WORK_SELECT_FROM: &str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.USPool, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout \
+        FROM WORK \
+        LEFT OUTER JOIN ORUSER ON WORK.UNameO = ORUSER.Id \
+        LEFT OUTER JOIN USUSER ON WORK.UNameU = USUSER.Id";
 
 fn work_from_row(row: &Row) -> Result<Work, rusqlite::Error> {
     Ok(Work::new(
@@ -248,19 +316,15 @@ fn work_from_row(row: &Row) -> Result<Work, rusqlite::Error> {
 }
 
 pub fn get_all_work_limit(conn: &Connection, limit: u32) -> Result<Vec<Work>, Box<dyn Error>> {
-    let query_str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.USPool, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout \
-        FROM WORK \
-        LEFT OUTER JOIN ORUSER ON WORK.UNameO = ORUSER.Id \
-        LEFT OUTER JOIN USUSER ON WORK.UNameU = USUSER.Id \
-        ORDER BY WORK.TimeAdd DESC";
+    let query_str = format!("{WORK_SELECT_FROM} ORDER BY WORK.TimeAdd DESC");
 
     let vector = if limit == 0 {
-        let mut stmt = conn.prepare(query_str)?;
+        let mut stmt = conn.prepare(&query_str)?;
         stmt.query_map([], |row| work_from_row(row))?
             .filter_map(|r| r.ok())
             .collect()
     } else {
-        let query_with_limit = query_str.to_string() + " LIMIT ?1;";
+        let query_with_limit = query_str.clone() + " LIMIT ?1;";
         let mut stmt = conn.prepare(&query_with_limit)?;
         stmt.query_map([limit], |row| work_from_row(row))?
             .filter_map(|r| r.ok())
@@ -278,21 +342,18 @@ pub fn get_work_after_id(
     start_time: u32,
     limit: u32,
 ) -> Result<Vec<Work>, Box<dyn Error>> {
-    let query_str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.USPool, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout \
-        FROM WORK \
-        LEFT OUTER JOIN ORUSER ON WORK.UNameO = ORUSER.Id \
-        LEFT OUTER JOIN USUSER ON WORK.UNameU = USUSER.Id \
-        WHERE WORK.Id > ?1 AND WORK.TimeAdd >= ?2 \
-        ORDER BY WORK.Id ASC";
+    let query_str = format!(
+        "{WORK_SELECT_FROM} WHERE WORK.Id > ?1 AND WORK.TimeAdd >= ?2 ORDER BY WORK.Id ASC"
+    );
 
     let vector = if limit == 0 {
         let params = [start_id.to_string(), start_time.to_string()];
-        let mut stmt = conn.prepare(query_str)?;
+        let mut stmt = conn.prepare(&query_str)?;
         stmt.query_map(params, |row| work_from_row(row))?
             .filter_map(|r| r.ok())
             .collect()
     } else {
-        let query_with_limit = query_str.to_string() + " LIMIT ?3;";
+        let query_with_limit = query_str.clone() + " LIMIT ?3;";
         let params = [
             start_id.to_string(),
             start_time.to_string(),

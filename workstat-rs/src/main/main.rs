@@ -1,7 +1,8 @@
 use workstat_rs::server::start_server;
 
-use common_rs::common_db::{ensure_db_file_version, get_db_file};
+use common_rs::common_db::get_data_dir;
 use common_rs::db_ws::LATEST_DB_VERSION;
+use common_rs::db_ws_shards::{ShardWriter, WorkShards, shard_file_name};
 use dotenv;
 use std::env;
 
@@ -9,16 +10,37 @@ use std::env;
 async fn main() {
     dotenv::dotenv().ok();
 
-    let dbfile = get_db_file("workstat.db", false);
-    println!("Using dbfile: '{dbfile}'");
+    let shards = WorkShards::new(get_data_dir());
+    println!("Using work DB shards in: '{}'", shards.dir().display());
 
-    // Refuse to start with a DB that is not on the latest version
-    if let Err(e) = ensure_db_file_version(&dbfile, LATEST_DB_VERSION) {
-        println!("Error: {e}");
-        println!("Update the DB first, with __workstat_setup_db");
-        std::process::exit(-1);
-    }
-    println!("DB version OK (v{LATEST_DB_VERSION})");
+    let shard_list = match shards.list_shards() {
+        Ok(l) => l,
+        Err(e) => {
+            println!("Error: cannot list the DB dir: {e}");
+            std::process::exit(-1);
+        }
+    };
+    let legacy = shards.legacy_exists().unwrap_or(false);
+
+    // Refuses to start if any DB (legacy included) is not on the latest version
+    let writer = match ShardWriter::open(shards) {
+        Ok(w) => w,
+        Err(e) => {
+            println!("Error: {e}");
+            println!("Update the DBs first, with __workstat_setup_db");
+            std::process::exit(-1);
+        }
+    };
+    println!(
+        "DB versions OK (v{LATEST_DB_VERSION}), legacy DB: {}, {} shards, latest: {}, last id {}",
+        if legacy { "yes" } else { "no" },
+        shard_list.len(),
+        shard_list
+            .last()
+            .map(|s| shard_file_name(*s))
+            .unwrap_or("-".to_string()),
+        writer.last_id()
+    );
 
     let api_secret = env::var("WORKSTAT_SECRET").unwrap_or_default();
     if api_secret.len() < 2 {
@@ -27,11 +49,7 @@ async fn main() {
     }
     println!("Using Api secret, {}", api_secret.len());
 
-    let handle = start_server(5004, dbfile, api_secret).await;
+    let handle = start_server(5004, writer, api_secret).await;
     println!("Listening on {}", handle.addr);
-    // // Keep the process, never exit
-    // loop {
-    //     tokio::time::sleep(std::time::Duration::from_secs(30)).await
-    // }
     handle.wait().await;
 }

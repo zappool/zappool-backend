@@ -1,5 +1,5 @@
 use common_rs::common::shorten_id;
-use common_rs::db_ws;
+use common_rs::db_ws_shards::{ShardWriter, WorkShards};
 
 use axum::{
     Json, Router,
@@ -7,10 +7,12 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::oneshot;
 
 /// Default upstream pool of new work items, if not specified. Valid values: 1: Ocean.
@@ -18,18 +20,11 @@ pub(crate) const DEFAULT_POOL: u8 = 1;
 /// The pools accepted for new work items
 pub(crate) const VALID_POOLS: [u8; 1] = [DEFAULT_POOL];
 
-#[derive(Clone, Debug)]
 struct AppState {
-    dbfile: String,
+    /// The single writer of the work DB shards; the mutex also serializes new shard creation
+    writer: Mutex<ShardWriter>,
+    shards: WorkShards,
     api_secret: String,
-}
-
-fn get_db_connection(dbfile: &str, readonly: bool) -> Result<Connection, rusqlite::Error> {
-    if readonly {
-        Connection::open_with_flags(dbfile, OpenFlags::SQLITE_OPEN_READ_ONLY)
-    } else {
-        Connection::open(dbfile)
-    }
 }
 
 async fn ping() -> (StatusCode, Json<Value>) {
@@ -147,18 +142,11 @@ async fn add_work(
         );
     }
 
-    let conn = match get_db_connection(&state.dbfile, false) {
-        Ok(c) => c,
-        Err(e) => {
-            println!("DB connection error: {e}");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": format!("DB connection error: {e}")})),
-            );
-        }
+    let res = match state.writer.lock() {
+        Ok(mut writer) => writer.insert_work_fullname(&uname_o, &uname_u, tdiff, pool),
+        Err(e) => Err(format!("Writer lock error: {e}").into()),
     };
-
-    match db_ws::insert_work_fullname(&conn, &uname_o, &uname_u, tdiff, pool) {
+    match res {
         Err(e) => {
             println!("Error inserting: {e}");
             (
@@ -185,17 +173,7 @@ async fn add_work(
 async fn get_count(State(state): State<Arc<AppState>>) -> (StatusCode, Json<Value>) {
     println!("Received get-count");
 
-    let conn = match get_db_connection(&state.dbfile, true) {
-        Ok(c) => c,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            );
-        }
-    };
-
-    match db_ws::get_work_count(&conn) {
+    match state.shards.get_work_count() {
         Ok(cnt) => (StatusCode::OK, Json(json!({"work_count": cnt}))),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -265,17 +243,7 @@ async fn get_work_after_id_handler(
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
 
-    let conn = match get_db_connection(&state.dbfile, true) {
-        Ok(c) => c,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": e.to_string()})),
-            );
-        }
-    };
-
-    match db_ws::get_work_after_id(&conn, start_id, start_time, limit) {
+    match state.shards.get_work_after_id(start_id, start_time, limit) {
         Ok(work_list) => {
             let as_json: Vec<WorkJson> = work_list
                 .into_iter()
@@ -328,8 +296,13 @@ impl ServerHandle {
     }
 }
 
-pub async fn start_server(port: u16, dbfile: String, api_secret: String) -> ServerHandle {
-    let state = Arc::new(AppState { dbfile, api_secret });
+pub async fn start_server(port: u16, writer: ShardWriter, api_secret: String) -> ServerHandle {
+    let shards = writer.shards().clone();
+    let state = Arc::new(AppState {
+        writer: Mutex::new(writer),
+        shards,
+        api_secret,
+    });
     let app = create_app(state);
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}"))
         .await

@@ -1,6 +1,6 @@
-use common_rs::common_db::get_db_file;
+use common_rs::common_db::{get_data_dir, get_db_file};
 use common_rs::db_pc::get_status;
-use common_rs::db_ws::{get_work_after_id, get_work_count};
+use common_rs::db_ws_shards::WorkShards;
 
 use rusqlite::{Connection, OpenFlags};
 use std::error::Error;
@@ -21,11 +21,13 @@ fn get_and_print_status_status(conn: &Connection) -> i32 {
     last_workitem_retrvd
 }
 
-fn print_workitem_status(conn: &Connection, last_workitem_retrvd: i32) {
-    let workitemcnt = get_work_count(conn).unwrap();
+fn print_workitem_status(shards: &WorkShards, last_workitem_retrvd: i32) {
+    let workitemcnt = shards.get_work_count().unwrap();
     println!("Workitem count: {workitemcnt}");
 
-    let newworkitems = get_work_after_id(&conn, last_workitem_retrvd, 0, 0).unwrap();
+    let newworkitems = shards
+        .get_work_after_id(last_workitem_retrvd, 0, 0)
+        .unwrap();
     println!(
         "Workitems after ID {} are: ({} pcs):",
         last_workitem_retrvd,
@@ -40,16 +42,14 @@ fn print_workitem_status(conn: &Connection, last_workitem_retrvd: i32) {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let dbfile_workstat = get_db_file("workstat.db", false);
-    let conn_workstat_ro =
-        Connection::open_with_flags(dbfile_workstat, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let workstat_shards = WorkShards::new(get_data_dir());
 
     let dbfile = get_db_file("paycalc.db", false);
     let conn_ro = Connection::open_with_flags(dbfile, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
 
     let last_workitem_retrvd = get_and_print_status_status(&conn_ro);
 
-    print_workitem_status(&conn_workstat_ro, last_workitem_retrvd);
+    print_workitem_status(&workstat_shards, last_workitem_retrvd);
 
     Ok(())
 }

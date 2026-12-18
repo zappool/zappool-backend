@@ -1,42 +1,59 @@
-use common_rs::common_db::{
-    get_db_file, get_db_update_versions_from_args, print_current_db_version,
-};
-use common_rs::db_ws::{LATEST_DB_VERSION, db_setup_from_to};
+use common_rs::common_db::{get_data_dir, get_db_update_versions_from_args};
+use common_rs::db_ws::LATEST_DB_VERSION;
+use common_rs::db_ws_shards::WorkShards;
 
-use rusqlite::Connection;
 use std::io::stdin;
 
-/// Create or update the workstat DB.
-/// Usage: __workstat_setup_db [<from_version> [<to_version>]]
-/// - no args: update from the previous version to the latest
-/// - to_version defaults to the latest version
-/// - from_version 0: create a new DB (as _new_workstat.db)
-fn main() {
-    let (vto, vfrom) = get_db_update_versions_from_args(LATEST_DB_VERSION);
-    let create_mode = vfrom == 0;
-    let dbfile = get_db_file("workstat.db", create_mode);
-
-    print_current_db_version(&dbfile);
-
-    println!("Create/Update DB v{vfrom} -> v{vto} '{dbfile}'. Press Y to continue");
+fn confirm(msg: &str) {
+    println!("{msg}. Press Y to continue");
     let mut buffer = String::new();
     stdin().read_line(&mut buffer).unwrap();
     if buffer.trim().to_uppercase() != "Y" {
         println!("Aborting");
         std::process::exit(1);
     }
+}
 
-    let conn = Connection::open(&dbfile).unwrap();
-    if let Err(e) = db_setup_from_to(&conn, vfrom, vto) {
-        println!("ERROR: DB create/update failed: {e}");
+fn print_versions(shards: &WorkShards) {
+    match shards.get_versions() {
+        Err(e) => println!("Could not read DB versions: {e}"),
+        Ok(versions) => {
+            println!("{} DBs:", versions.len());
+            for (db, ver) in versions {
+                println!("  {}  v{ver}", db.file_name());
+            }
+        }
+    }
+}
+
+/// Update all the workstat DBs: the shards, and the legacy DB if present.
+/// They all have the same schema version, and they are updated together.
+/// Usage: __workstat_setup_db [<from_version> [<to_version>]]
+/// - no args: update from the previous version to the latest
+/// - to_version defaults to the latest version
+/// New shards are created automatically by workstat (with the latest version), there is no create mode.
+fn main() {
+    let (vto, vfrom) = get_db_update_versions_from_args(LATEST_DB_VERSION);
+    let shards = WorkShards::new(get_data_dir());
+
+    if vfrom == 0 {
+        println!("Shards are created automatically by workstat, there is nothing to create");
         std::process::exit(1);
     }
-    let _ = conn.close();
 
-    print_current_db_version(&dbfile);
-    if create_mode {
-        println!("New DB created, don't forget to rename! {dbfile}");
-    } else {
-        println!("DB updated. {dbfile}");
+    print_versions(&shards);
+    confirm(&format!(
+        "Update all DBs v{vfrom} -> v{vto} in '{}'",
+        shards.dir().display()
+    ));
+
+    match shards.upgrade_all(vfrom, vto) {
+        Err(e) => {
+            println!("ERROR: DB update failed: {e}");
+            print_versions(&shards);
+            std::process::exit(1);
+        }
+        Ok(cnt) => println!("{cnt} DBs updated."),
     }
+    print_versions(&shards);
 }

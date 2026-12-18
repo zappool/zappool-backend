@@ -1,7 +1,7 @@
 use crate::db_oc;
 
 use common_rs::db_pc as db;
-use common_rs::db_ws::get_work_after_id;
+use common_rs::db_ws_shards::WorkShards;
 use common_rs::dto_pc::{Block, MinerSnapshot, Work};
 
 use rusqlite::Connection;
@@ -115,10 +115,10 @@ pub fn print_block_stats(conn: &Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Get new workitems (from workitem.db)
+/// Get new workitems (from the workstat DB shards)
 /// Writes into paycalc, commits. Also updates last_workitem_retrvd & last_workitem_time_retrvd.
 fn retrieve_new_workitems(
-    conn_workitem_ro: &Connection,
+    workstat_shards: &WorkShards,
     conn: &mut Connection,
     status: &mut Status,
     affected_user_ids: &mut HashSet<u32>,
@@ -127,7 +127,7 @@ fn retrieve_new_workitems(
     let start_time = std::cmp::max(status.birth_time, status.last_workitem_time_retrvd);
 
     let newworkitems =
-        get_work_after_id(conn_workitem_ro, status.last_workitem_retrvd, start_time, 0)?;
+        workstat_shards.get_work_after_id(status.last_workitem_retrvd, start_time, 0)?;
 
     // # url = f"{workstat_api_url}/get-work-after-id?start_id={last_workitem_retrvd}&start_time={start_time}"
     // # response = requests.get(url)
@@ -574,7 +574,7 @@ fn get_avg_block_earn(conn: &Connection) -> Result<f64, Box<dyn Error>> {
 
 fn iteration(
     conn: &mut Connection,
-    conn_workstat_ro: &Connection,
+    workstat_shards: &WorkShards,
     conn_oceanmgr_ro: &Connection,
     status: &mut Status,
 ) -> Result<(), Box<dyn Error>> {
@@ -582,7 +582,7 @@ fn iteration(
     print_status(&status);
 
     let mut affected_user_ids = HashSet::<u32>::new();
-    let cnt_wi = retrieve_new_workitems(conn_workstat_ro, conn, status, &mut affected_user_ids)?;
+    let cnt_wi = retrieve_new_workitems(workstat_shards, conn, status, &mut affected_user_ids)?;
 
     let cnt_bl1 = count_new_blocks(conn_oceanmgr_ro, status)?;
     // println!("New block count: {cnt_bl1}");
@@ -680,7 +680,7 @@ fn iteration(
 
 pub fn loop_iterations(
     conn: &mut Connection,
-    conn_workstat_ro: &Connection,
+    workstat_shards: &WorkShards,
     conn_oceanmgr_ro: &Connection,
 ) -> Result<(), Box<dyn Error>> {
     // global birth_time
@@ -701,7 +701,7 @@ pub fn loop_iterations(
         .as_secs_f64();
 
     loop {
-        match iteration(conn, conn_workstat_ro, conn_oceanmgr_ro, &mut status) {
+        match iteration(conn, workstat_shards, conn_oceanmgr_ro, &mut status) {
             Ok(_) => {}
             Err(err) => {
                 // Don't retry right away, fall through to the normal sleep
