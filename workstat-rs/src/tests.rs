@@ -1,24 +1,21 @@
 use crate::server::{DEFAULT_POOL, ServerHandle, start_server};
-use common_rs::db_ws::db_setup_latest;
+use common_rs::db_ws_shards::{ShardWriter, WorkShards};
 
 use axum::http::StatusCode;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use serial_test::serial;
 use std::collections::HashMap;
-use tempfile::NamedTempFile;
+use tempfile::TempDir;
 
 const PORT: u16 = 5004;
 const TEST_SECRET: &str = "test_secret_xyz";
 
-async fn make_test_state() -> (NamedTempFile, ServerHandle) {
-    let tmpfile = NamedTempFile::new().unwrap();
-    let path = tmpfile.path().to_str().unwrap().to_string();
-    let conn = Connection::open(&path).unwrap();
-    db_setup_latest(&conn).unwrap();
-    drop(conn);
-    let server_handle = start_server(PORT, path.clone(), TEST_SECRET.into()).await;
-    (tmpfile, server_handle)
+async fn make_test_state() -> (TempDir, ServerHandle) {
+    let tmpdir = TempDir::new().unwrap();
+    let writer = ShardWriter::open(WorkShards::new(tmpdir.path())).unwrap();
+    let server_handle = start_server(PORT, writer, TEST_SECRET.into()).await;
+    (tmpdir, server_handle)
 }
 
 #[tokio::test]
@@ -174,8 +171,11 @@ async fn test_work_insert_pool() {
 
     server_handle.stop().await;
 
-    // Only the 3 accepted items are in the DB, all with the default pool
-    let conn = Connection::open(tmp.path()).unwrap();
+    // Only the 3 accepted items are in the DB (one shard), all with the default pool
+    let shards = WorkShards::new(tmp.path());
+    let shard_list = shards.list_shards().unwrap();
+    assert_eq!(shard_list.len(), 1);
+    let conn = Connection::open(shards.shard_path(shard_list[0])).unwrap();
     let pools: Vec<u8> = conn
         .prepare("SELECT USPool FROM WORK ORDER BY Id")
         .unwrap()

@@ -1,17 +1,21 @@
-use common_rs::db_ws::{get_all_work_limit, get_work_count};
+use common_rs::common_db::get_data_dir;
+use common_rs::db_ws_shards::{WorkShards, shard_file_name};
 
-use common_rs::common_db::get_db_file;
-use rusqlite::{Connection, OpenFlags};
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let dbfile = get_db_file("workstat.db", false);
-    let conn = Connection::open_with_flags(dbfile, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let shards = WorkShards::new(get_data_dir());
 
-    let count = get_work_count(&conn)?;
+    let versions = shards.get_versions()?;
+    println!("{} shards:", versions.len());
+    for (start, ver) in versions {
+        println!("  {}  v{ver}", shard_file_name(start));
+    }
+
+    let count = shards.get_work_count()?;
     println!("Total work count: {count}");
 
-    let work_list = get_all_work_limit(&conn, 100)?;
+    let work_list = shards.get_all_work_limit(100)?;
     println!("({}):", work_list.len());
     for w in work_list {
         println!(

@@ -1,4 +1,6 @@
-use common_rs::common_db::get_db_file;
+use common_rs::common_db::{get_data_dir, get_db_file};
+use common_rs::db_ws::LATEST_DB_VERSION as WORKSTAT_DB_VERSION;
+use common_rs::db_ws_shards::WorkShards;
 use paycalc_rs::paycalc_earn::loop_iterations;
 use paycalc_rs::paycalc_payreq::loop_iterations as payreq_loop_iterations;
 use payer::payer::loop_iterations as payer_loop_iterations;
@@ -18,9 +20,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // let db_dir = env::var("DB_DIR").unwrap_or_else(|_| "./data".to_string());
     // println!("DB_DIR: {}", db_dir);
 
-    let dbfile_workstat = get_db_file("workstat.db", false);
-    let conn_workstat_ro =
-        Connection::open_with_flags(dbfile_workstat, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    // The workstat DB shards, all must be on the expected version
+    let workstat_shards = WorkShards::new(get_data_dir());
+    workstat_shards.ensure_all_versions(WORKSTAT_DB_VERSION)?;
 
     let dbfile_oceanmgr = get_db_file("ocean.db", false);
     let conn_oceanmgr_ro =
@@ -46,7 +48,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         });
     });
 
-    match loop_iterations(&mut conn, &conn_workstat_ro, &conn_oceanmgr_ro) {
+    match loop_iterations(&mut conn, &workstat_shards, &conn_oceanmgr_ro) {
         Err(e) => println!("Error: {e}"),
         Ok(_) => {}
     }
