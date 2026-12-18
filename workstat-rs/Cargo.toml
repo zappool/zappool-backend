@@ -28,7 +28,3 @@ path = "src/__setup_db/main.rs"
 [[bin]]
 name = "workstat_list"
 path = "src/main_list/main.rs"
-
-[[bin]]
-name = "__workstat_split_db"
-path = "src/__split_db/main.rs"

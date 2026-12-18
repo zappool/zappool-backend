@@ -27,35 +27,29 @@ See `common-rs/src/db_ws_shards.rs`.
 - All shards have the same schema (version), see below.
 - Old shards can be archived, once paycalc has retrieved their items.
 
-### Migrating from the legacy, non-sharded DB
+### The legacy DB
 
-One-time, to split an existing `workstat.db` into shards, keeping the Ids (stop workstat and paycalc first):
-
-```
-# if the legacy DB is not on the latest version yet (only possible while there are no shards):
-./target/debug/__workstat_setup_db
-./target/debug/__workstat_split_db
-mv ./data/workstat.db ./data/workstat.legacy.db
-```
-
-The legacy DB is not modified by the split, archive it afterwards.
-workstat refuses to start if there are no shards but there is a legacy `workstat.db`.
+The legacy, non-sharded `workstat.db` (from before sharding), if present, is kept as it is:
+it is read as the oldest DB, holding all the items before the first shard, but never written.
+The first shard continues after its last Id. No migration is needed: after deploying, the first
+new work item creates the first shard.
 
 ## DB versions
 
 The versions are listed at `LATEST_DB_VERSION` in `common-rs/src/db_ws.rs`.
-All shards are always on the same version: an update updates all of them, and new shards are created with the latest version.
-workstat (and paycalc) refuse to start if any shard is not on the latest version.
+All DBs (the shards and the legacy DB) are always on the same version: an update updates all of them,
+and new shards are created with the latest version.
+workstat (and paycalc) refuse to start if any DB is not on the latest version.
 
-Update all shards from the previous version to the latest (stop workstat and paycalc first):
+Update all DBs from the previous version to the latest (stop workstat and paycalc first):
 
 ```
 ./target/debug/__workstat_setup_db
 ```
 
 Or with explicit versions: `./target/debug/__workstat_setup_db <from> [<to>]` (`<to>` defaults to the latest version).
-All shards must be on `<from>`, this is checked before modifying any.
-The shard versions are printed before and after the update.
+All DBs must be on `<from>`, this is checked before modifying any.
+The DB versions are printed before and after the update.
 
 ## Startup
 

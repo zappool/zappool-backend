@@ -5,7 +5,6 @@ use common_rs::db_ws::LATEST_DB_VERSION;
 use common_rs::db_ws_shards::{ShardWriter, WorkShards, shard_file_name};
 use dotenv;
 use std::env;
-use std::fs;
 
 #[tokio::main]
 async fn main() {
@@ -21,16 +20,9 @@ async fn main() {
             std::process::exit(-1);
         }
     };
-    // Don't start from scratch (Ids from 1) if there is a legacy DB not yet split into shards
-    if shard_list.is_empty() && fs::exists(shards.legacy_db_path()).unwrap_or(false) {
-        println!(
-            "Error: there are no shards, but there is a legacy DB ({}). Split it first, with __workstat_split_db",
-            shards.legacy_db_path().display()
-        );
-        std::process::exit(-1);
-    }
+    let legacy = shards.legacy_exists().unwrap_or(false);
 
-    // Refuses to start if any shard is not on the latest version
+    // Refuses to start if any DB (legacy included) is not on the latest version
     let writer = match ShardWriter::open(shards) {
         Ok(w) => w,
         Err(e) => {
@@ -40,7 +32,8 @@ async fn main() {
         }
     };
     println!(
-        "DB versions OK (v{LATEST_DB_VERSION}), {} shards, latest: {}, last id {}",
+        "DB versions OK (v{LATEST_DB_VERSION}), legacy DB: {}, {} shards, latest: {}, last id {}",
+        if legacy { "yes" } else { "no" },
         shard_list.len(),
         shard_list
             .last()

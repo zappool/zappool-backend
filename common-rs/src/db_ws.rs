@@ -185,9 +185,7 @@ fn get_or_insert_us_user(
     Ok(id)
 }
 
-/// Insert a work item, returns the WORK row Id.
-/// If w.db_id is 0, the Id is assigned by the DB (AUTOINCREMENT), otherwise w.db_id is used
-/// (used when copying work items between DBs, keeping their Ids).
+/// Insert a work item, returns the WORK row Id (w.db_id is ignored)
 pub fn insert_work_raw(conn: &Connection, w: Work) -> Result<i64, Box<dyn Error>> {
     let user_orig_id = get_or_insert_orig_user(
         conn,
@@ -198,10 +196,9 @@ pub fn insert_work_raw(conn: &Connection, w: Work) -> Result<i64, Box<dyn Error>
     )?;
     let user_us_id = get_or_insert_us_user(conn, &w.uname_u, w.time_add)?;
 
-    let id: Option<u32> = if w.db_id == 0 { None } else { Some(w.db_id) };
     conn.execute(
-        "INSERT INTO WORK (Id, UNameO, UNameU, TDiff, TimeAdd, TimeCalc, CalcPayout, USPool) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        rusqlite::params![id, user_orig_id, user_us_id, w.tdiff, w.time_add, w.time_calc, w.calc_payout, w.pool],
+        "INSERT INTO WORK (UNameO, UNameU, TDiff, TimeAdd, TimeCalc, CalcPayout, USPool) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![user_orig_id, user_us_id, w.tdiff, w.time_add, w.time_calc, w.calc_payout, w.pool],
     )?;
 
     Ok(conn.last_insert_rowid())
@@ -298,12 +295,12 @@ pub fn get_db_version(conn: &Connection) -> Result<u8, Box<dyn Error>> {
 }
 
 /// The common part of work queries, columns in the order expected by work_from_row
-pub(crate) const WORK_SELECT_FROM: &str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.USPool, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout \
+const WORK_SELECT_FROM: &str = "SELECT WORK.Id, ORUSER.UNameO, ORUSER.UNameO_wrkr, USUSER.UNameU, ORUSER.UNameU_wrkr, WORK.TDiff, WORK.USPool, WORK.TimeAdd, WORK.TimeCalc, WORK.CalcPayout \
         FROM WORK \
         LEFT OUTER JOIN ORUSER ON WORK.UNameO = ORUSER.Id \
         LEFT OUTER JOIN USUSER ON WORK.UNameU = USUSER.Id";
 
-pub(crate) fn work_from_row(row: &Row) -> Result<Work, rusqlite::Error> {
+fn work_from_row(row: &Row) -> Result<Work, rusqlite::Error> {
     Ok(Work::new(
         row.get(0)?,
         row.get::<_, String>(1)?,
