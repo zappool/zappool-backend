@@ -1,5 +1,6 @@
 use common_rs::common::shorten_id;
 use common_rs::db_ws_shards::{ShardWriter, WorkShards};
+use common_rs::pools::POOL_OCEAN;
 
 use axum::{
     Json, Router,
@@ -15,8 +16,8 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-/// Default upstream pool of new work items, if not specified. Valid values: 1: Ocean.
-pub(crate) const DEFAULT_POOL: u8 = 1;
+/// Default upstream pool of new work items, if not specified
+pub(crate) const DEFAULT_POOL: u8 = POOL_OCEAN;
 /// The pools accepted for new work items
 pub(crate) const VALID_POOLS: [u8; 1] = [DEFAULT_POOL];
 

@@ -1,3 +1,4 @@
+use crate::pools::POOL_OCEAN;
 use crate::username::split_full_username;
 
 use chrono::DateTime;
@@ -15,6 +16,8 @@ pub struct Work {
     pub uname_u_id: u32,
     pub uname_u_wrkr_id: u32,
     pub tdiff: u32,
+    /// Upstream pool, see pools
+    pub pool: u8,
     pub time_add: f64,
     pub committed: u64,
     pub commit_blocks: u16,
@@ -35,6 +38,7 @@ impl Work {
         uname_u_id: u32,
         uname_u_wrkr_id: u32,
         tdiff: u32,
+        pool: u8,
         time_add: f64,
         committed: u64,
         commit_blocks: u16,
@@ -53,6 +57,7 @@ impl Work {
             uname_u_id,
             uname_u_wrkr_id,
             tdiff,
+            pool,
             time_add,
             committed,
             commit_blocks,
@@ -81,6 +86,7 @@ impl Work {
             0,
             0,
             tdiff,
+            POOL_OCEAN,
             time_add,
             0,
             0,
@@ -98,6 +104,8 @@ pub struct Block {
     pub earned_sats: u64,
     pub pool_fee: u32,
     pub acc_total_diff: u64,
+    /// Upstream pool, see pools
+    pub pool: u8,
 }
 
 impl Block {
@@ -107,6 +115,7 @@ impl Block {
         earned_sats: u64,
         pool_fee: u32,
         acc_total_diff: u64,
+        pool: u8,
     ) -> Self {
         Self {
             time,
@@ -114,6 +123,7 @@ impl Block {
             earned_sats,
             pool_fee,
             acc_total_diff,
+            pool,
         }
     }
 }
@@ -122,12 +132,13 @@ impl ToString for Block {
     fn to_string(&self) -> String {
         let t = DateTime::from_timestamp(self.time as i64, 0).unwrap_or_default();
         format!(
-            "{} {} {} {} {}",
+            "{} {} {} {} {} P{}",
             t.to_string(),
             self.block_hash,
             self.earned_sats,
             self.pool_fee,
-            self.acc_total_diff
+            self.acc_total_diff,
+            self.pool
         )
     }
 }

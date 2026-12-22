@@ -7,7 +7,7 @@ use rusqlite::{Connection, Params, Row, Transaction};
 use std::error::Error;
 
 static BLOCKS_WINDOW: u8 = 8;
-pub static LATEST_DB_VERSION: u8 = 6;
+pub static LATEST_DB_VERSION: u8 = 7;
 
 // Upgrade from an older version, versions taken from args
 pub fn db_setup(conn: &Connection) -> Result<(), Box<dyn Error>> {
@@ -41,6 +41,9 @@ fn db_setup_from_to(
     }
     if vfrom <= 5 && vto >= 6 {
         db_update_5_6(conn)?;
+    }
+    if vfrom <= 6 && vto >= 7 {
+        db_update_6_7(conn)?;
     }
 
     Ok(())
@@ -294,6 +297,28 @@ fn db_update_5_6(conn: &Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// v7: Add the upstream pool, WORK.USPool and PC_BLOCK.USPool (u8, see pools)
+fn db_update_6_7(conn: &Connection) -> Result<(), Box<dyn Error>> {
+    // All or nothing: rolled back if any step fails (on drop without commit)
+    let tx = conn.unchecked_transaction()?;
+
+    let _ = ensure_db_version(&tx, 6)?;
+
+    // Existing rows get the default 1 (Ocean), all of them are from Ocean.
+    // Without rewriting the table.
+    let _ = tx.execute("ALTER TABLE WORK ADD USPool INTEGER NOT NULL DEFAULT 1", [])?;
+    let _ = tx.execute(
+        "ALTER TABLE PC_BLOCK ADD USPool INTEGER NOT NULL DEFAULT 1",
+        [],
+    )?;
+
+    let _ = set_current_db_version(&tx, 7)?;
+
+    tx.commit()?;
+
+    Ok(())
+}
+
 pub fn get_status(conn: &Connection) -> Result<(i32, u32, u32, i32, u32), Box<dyn Error>> {
     let mut stmt = conn.prepare(
         "SELECT \
@@ -320,6 +345,7 @@ fn _block_from_row(row: &Row) -> Result<Block, rusqlite::Error> {
         row.get::<_, u64>(2)?,
         row.get::<_, u32>(3)?,
         row.get::<_, u64>(4)?,
+        row.get::<_, u8>(5)?,
     );
     // println!("_block_from_row {0}", b.block_hash);
     Ok(b)
@@ -450,14 +476,14 @@ pub fn insert_work_struct_nocommit(
         "INSERT INTO WORK \
                 ( \
                     UNameO, UNameOWrkr, UNameU, UNameUWrkr, \
-                    TDiff, TimeAdd, \
+                    TDiff, USPool, TimeAdd, \
                     Committed, CommitBlocks, CommitFirstTime, CommitNextTime, Estimate \
                 ) \
             VALUES \
                 ( \
                     ?1, ?2, ?3, ?4, \
-                    ?5, ?6, \
-                    ?7, ?8, ?9, ?10, ?11 \
+                    ?5, ?6, ?7, \
+                    ?8, ?9, ?10, ?11, ?12 \
                 )",
         (
             w.uname_o_id,
@@ -465,6 +491,7 @@ pub fn insert_work_struct_nocommit(
             w.uname_u_id,
             w.uname_u_wrkr_id,
             w.tdiff,
+            w.pool,
             w.time_add,
             w.committed,
             w.commit_blocks,
@@ -556,7 +583,7 @@ where
 {
     let query_str = "SELECT \
         Id, UNameO, UNameOWrkr, UNameU, UNameUWrkr, \
-        TDiff, TimeAdd, \
+        TDiff, USPool, TimeAdd, \
         Committed, CommitBlocks, CommitFirstTime, CommitNextTime, Estimate \
         FROM WORK "
         .to_string()
@@ -575,12 +602,13 @@ where
                 row.get::<_, u32>(3)?,
                 row.get::<_, u32>(4)?,
                 row.get::<_, u32>(5)?,
-                row.get::<_, f64>(6)?,
-                row.get::<_, u64>(7)?,
-                row.get::<_, u16>(8)?,
-                row.get::<_, u32>(9)?,
+                row.get::<_, u8>(6)?,
+                row.get::<_, f64>(7)?,
+                row.get::<_, u64>(8)?,
+                row.get::<_, u16>(9)?,
                 row.get::<_, u32>(10)?,
-                row.get::<_, u64>(11)?,
+                row.get::<_, u32>(11)?,
+                row.get::<_, u64>(12)?,
             ))
         })?
         // Don't drop unparseable rows silently: a missing work item would skew the payouts
@@ -788,16 +816,15 @@ pub fn block_get_new_blocks(
 ) -> Result<Vec<Block>, Box<dyn Error>> {
     let mut stmt = conn.prepare(
         "SELECT \
-            Time, BlockHash, Earning, PoolFee, AccTotalDiff \
+            Time, BlockHash, Earning, PoolFee, AccTotalDiff, USPool \
             FROM PC_BLOCK \
             WHERE Time > ?1 \
             ORDER BY Time ASC",
     )?;
+    // Don't drop unparseable rows silently: a missing block would skew the payouts
     let vector = stmt
         .query_map((old_time,), |row| _block_from_row(row))?
-        .filter(|blr| blr.is_ok())
-        .map(|blr| blr.unwrap())
-        .collect::<Vec<Block>>();
+        .collect::<Result<Vec<Block>, rusqlite::Error>>()?;
     Ok(vector)
 }
 
@@ -818,8 +845,8 @@ pub fn block_get_total_earned(conn: &Connection) -> Result<u64, Box<dyn Error>> 
 pub fn block_insert(conntx: &Transaction, block: &Block, now: u32) -> Result<(), Box<dyn Error>> {
     let _ = conntx.execute(
         "INSERT INTO PC_BLOCK \
-            (Time, BlockHash, Earning, PoolFee, TimeAddedFirst, TimeUpdated, AccTotalDiff) \
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            (Time, BlockHash, Earning, PoolFee, TimeAddedFirst, TimeUpdated, AccTotalDiff, USPool) \
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         (
             block.time,
             &block.block_hash,
@@ -828,6 +855,7 @@ pub fn block_insert(conntx: &Transaction, block: &Block, now: u32) -> Result<(),
             now,
             now,
             block.acc_total_diff,
+            block.pool,
         ),
     )?;
     // println!("inserted");
@@ -1305,6 +1333,7 @@ pub fn payment_get_total_amount_for_user(
 mod tests {
     use super::*;
     use crate::common_db::get_current_db_version_opt;
+    use crate::pools::POOL_OCEAN;
     use rusqlite::Connection;
 
     fn create_test_db(conn: &Connection) -> Result<(), Box<dyn Error>> {
@@ -1351,15 +1380,33 @@ mod tests {
         for c in ["Payed", "PayedTime", "PayedRef"] {
             assert!(!cols.contains(&c.to_string()), "{c} still present");
         }
-        // The rest of the data is intact, and readable by the queries
+        // The rest of the data is intact
+        // (direct query: the current queries need the latest schema)
+        let mut stmt = conn.prepare(
+            "SELECT UNameO, UNameOWrkr, UNameU, UNameUWrkr, TDiff, TimeAdd, \
+                Committed, CommitBlocks, CommitFirstTime, CommitNextTime, Estimate \
+                FROM WORK ORDER BY Id",
+        )?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((0..11)
+                    .map(|i| row.get::<_, i64>(i))
+                    .collect::<Result<Vec<i64>, _>>()?)
+            })?
+            .collect::<Result<Vec<Vec<i64>>, _>>()?;
+        assert_eq!(
+            rows,
+            vec![
+                vec![1, 2, 3, 4, 100, 1000, 5, 1, 7, 8, 9],
+                vec![1, 2, 3, 4, 100, 2000, 5, 1, 7, 8, 9],
+            ]
+        );
+
+        // And readable by the queries, after updating to the latest
+        db_setup_from_to(&conn, Some(6), None)?;
         let all = work_get_all(&conn, 0)?;
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].time_add, 1000.0);
-        assert_eq!(all[0].tdiff, 100);
-        assert_eq!(all[0].committed, 5);
-        assert_eq!(all[0].commit_blocks, 1);
-        assert_eq!(all[0].commit_first_time, 7);
-        assert_eq!(all[0].commit_next_time, 8);
         assert_eq!(all[0].estimate, 9);
         Ok(())
     }
@@ -1375,6 +1422,90 @@ mod tests {
         // Nothing changed
         assert_eq!(get_current_db_version_opt(&conn)?, Some(5));
         assert!(work_column_names(&conn)?.contains(&"PayedRef".to_string()));
+        Ok(())
+    }
+
+    fn column_names(conn: &Connection, table: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut stmt = conn.prepare("SELECT name FROM pragma_table_info(?1)")?;
+        let names = stmt
+            .query_map([table], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(names)
+    }
+
+    #[test]
+    fn test_update_6_7_adds_pool_default_1() -> Result<(), Box<dyn Error>> {
+        let conn = Connection::open_in_memory()?;
+        db_setup_from_to(&conn, Some(0), Some(6))?;
+        assert!(!column_names(&conn, "WORK")?.contains(&"USPool".to_string()));
+        assert!(!column_names(&conn, "PC_BLOCK")?.contains(&"USPool".to_string()));
+        // Existing rows, inserted without pool
+        conn.execute(
+            "INSERT INTO WORK (UNameO, UNameOWrkr, UNameU, UNameUWrkr, TDiff, TimeAdd, \
+                Committed, CommitBlocks, CommitFirstTime, CommitNextTime, Estimate) \
+                VALUES (1, 2, 3, 4, 100, 1000, 0, 0, 0, 0, 0)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO PC_BLOCK (Time, BlockHash, Earning, PoolFee, TimeAddedFirst, TimeUpdated, AccTotalDiff) \
+                VALUES (1500, 'hash1', 1000, 10, 1500, 1500, 0)",
+            [],
+        )?;
+
+        db_setup_from_to(&conn, Some(6), Some(7))?;
+        assert_eq!(get_current_db_version_opt(&conn)?, Some(7));
+        let work = work_get_all(&conn, 0)?;
+        assert_eq!(work.len(), 1);
+        assert_eq!(work[0].pool, POOL_OCEAN);
+        let blocks = block_get_new_blocks(&conn, 0)?;
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].pool, POOL_OCEAN);
+        assert_eq!(blocks[0].block_hash, "hash1");
+        Ok(())
+    }
+
+    #[test]
+    fn test_block_insert_read_back() -> Result<(), Box<dyn Error>> {
+        let mut conn = Connection::open_in_memory()?;
+        create_test_db(&conn)?;
+        let tx = conn.transaction()?;
+        block_insert(
+            &tx,
+            &Block::new(1000, "h1".to_string(), 500, 10, 7, POOL_OCEAN),
+            1001,
+        )?;
+        block_insert(
+            &tx,
+            &Block::new(2000, "h2".to_string(), 600, 20, 8, 2),
+            2001,
+        )?;
+        tx.commit()?;
+
+        let blocks = block_get_new_blocks(&conn, 0)?;
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(
+            (
+                blocks[0].time,
+                blocks[0].block_hash.as_str(),
+                blocks[0].earned_sats,
+                blocks[0].pool_fee,
+                blocks[0].acc_total_diff,
+                blocks[0].pool
+            ),
+            (1000, "h1", 500, 10, 7, POOL_OCEAN)
+        );
+        assert_eq!(
+            (
+                blocks[1].time,
+                blocks[1].block_hash.as_str(),
+                blocks[1].earned_sats,
+                blocks[1].pool_fee,
+                blocks[1].acc_total_diff,
+                blocks[1].pool
+            ),
+            (2000, "h2", 600, 20, 8, 2)
+        );
+        assert_eq!(block_get_new_blocks(&conn, 1000)?.len(), 1);
         Ok(())
     }
 
@@ -1394,6 +1525,7 @@ mod tests {
             0,
             0,
             131072,
+            2,
             1234.5,
             11,
             2,
@@ -1408,6 +1540,7 @@ mod tests {
         assert_eq!(all.len(), 1);
         let r = &all[0];
         assert_eq!(r.tdiff, 131072);
+        assert_eq!(r.pool, 2);
         assert_eq!(r.time_add, 1234.5);
         assert_eq!(r.committed, 11);
         assert_eq!(r.commit_blocks, 2);
@@ -1477,6 +1610,7 @@ mod tests {
             0,
             0,
             tdiff,
+            POOL_OCEAN,
             time_add,
             0,
             0,
