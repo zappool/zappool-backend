@@ -7,7 +7,7 @@ use rusqlite::{Connection, Params, Row, Transaction};
 use std::error::Error;
 
 static BLOCKS_WINDOW: u8 = 8;
-pub static LATEST_DB_VERSION: u8 = 5;
+pub static LATEST_DB_VERSION: u8 = 6;
 
 // Upgrade from an older version, versions taken from args
 pub fn db_setup(conn: &Connection) -> Result<(), Box<dyn Error>> {
@@ -38,6 +38,9 @@ fn db_setup_from_to(
     }
     if vfrom <= 4 && vto >= 5 {
         db_update_4_5(conn)?;
+    }
+    if vfrom <= 5 && vto >= 6 {
+        db_update_5_6(conn)?;
     }
 
     Ok(())
@@ -80,9 +83,9 @@ fn db_update_0_3(conn: &Connection) -> Result<(), Box<dyn Error>> {
     // UNameUWrkr - Worker in the upstream username id
     // TDiff - The target diffuclty of the work request
     // TimeAdd - Time when package was added
-    // Payed - Amount already paid
-    // PayedTime - Time when payout was completed
-    // PayedRef - Reference of completed payment
+    // Payed - Amount already paid -- removed in v6, never used
+    // PayedTime - Time when payout was completed -- removed in v6, never used
+    // PayedRef - Reference of completed payment -- removed in v6, never used
     // Committed - Amount committed, in Msat
     // CommitBlocks - Number of blocks that are the source of commitments, 0 or 1--7 or 8
     // CommitFirstTime - Time when commitment from first block was done
@@ -257,6 +260,40 @@ fn db_update_4_5(conn: &Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// v6: Remove the unused WORK.Payed, PayedTime, PayedRef columns
+// (leftover from the prototype; payments are tracked per miner, in PAYREQ)
+fn db_update_5_6(conn: &Connection) -> Result<(), Box<dyn Error>> {
+    // All or nothing: rolled back if any step fails (on drop without commit)
+    let tx = conn.unchecked_transaction()?;
+
+    let _ = ensure_db_version(&tx, 5)?;
+
+    // Safety check: the columns must not hold any data, nothing is lost by dropping them
+    let used: u32 = tx.query_row(
+        "SELECT COUNT(*) FROM WORK WHERE \
+            IFNULL(Payed, 0) <> 0 OR IFNULL(PayedTime, 0) <> 0 OR IFNULL(PayedRef, '') <> ''",
+        [],
+        |row| row.get(0),
+    )?;
+    if used > 0 {
+        return Err(format!(
+            "{used} WORK rows have non-empty Payed/PayedTime/PayedRef, refusing to drop them"
+        )
+        .into());
+    }
+
+    // Note: needs SQLite 3.35+; it rewrites the table
+    let _ = tx.execute("ALTER TABLE WORK DROP COLUMN Payed", [])?;
+    let _ = tx.execute("ALTER TABLE WORK DROP COLUMN PayedTime", [])?;
+    let _ = tx.execute("ALTER TABLE WORK DROP COLUMN PayedRef", [])?;
+
+    let _ = set_current_db_version(&tx, 6)?;
+
+    tx.commit()?;
+
+    Ok(())
+}
+
 pub fn get_status(conn: &Connection) -> Result<(i32, u32, u32, i32, u32), Box<dyn Error>> {
     let mut stmt = conn.prepare(
         "SELECT \
@@ -414,15 +451,13 @@ pub fn insert_work_struct_nocommit(
                 ( \
                     UNameO, UNameOWrkr, UNameU, UNameUWrkr, \
                     TDiff, TimeAdd, \
-                    Payed, PayedTime, PayedRef, \
                     Committed, CommitBlocks, CommitFirstTime, CommitNextTime, Estimate \
                 ) \
             VALUES \
                 ( \
                     ?1, ?2, ?3, ?4, \
                     ?5, ?6, \
-                    ?7, ?8, ?9, \
-                    ?10, ?11, ?12, ?13, ?14 \
+                    ?7, ?8, ?9, ?10, ?11 \
                 )",
         (
             w.uname_o_id,
@@ -431,9 +466,6 @@ pub fn insert_work_struct_nocommit(
             w.uname_u_wrkr_id,
             w.tdiff,
             w.time_add,
-            w.payed,
-            w.payed_time,
-            &w.payed_ref,
             w.committed,
             w.commit_blocks,
             w.commit_first_time,
@@ -525,7 +557,6 @@ where
     let query_str = "SELECT \
         Id, UNameO, UNameOWrkr, UNameU, UNameUWrkr, \
         TDiff, TimeAdd, \
-        Payed, PayedTime, PayedRef, \
         Committed, CommitBlocks, CommitFirstTime, CommitNextTime, Estimate \
         FROM WORK "
         .to_string()
@@ -546,18 +577,14 @@ where
                 row.get::<_, u32>(5)?,
                 row.get::<_, f64>(6)?,
                 row.get::<_, u64>(7)?,
-                row.get::<_, u32>(8)?,
-                row.get::<_, String>(9)?,
-                row.get::<_, u64>(10)?,
-                row.get::<_, u16>(11)?,
-                row.get::<_, u32>(12)?,
-                row.get::<_, u32>(13)?,
-                row.get::<_, u64>(14)?,
+                row.get::<_, u16>(8)?,
+                row.get::<_, u32>(9)?,
+                row.get::<_, u32>(10)?,
+                row.get::<_, u64>(11)?,
             ))
         })?
-        .filter(|res| res.is_ok())
-        .map(|res| res.unwrap())
-        .collect::<Vec<Work>>();
+        // Don't drop unparseable rows silently: a missing work item would skew the payouts
+        .collect::<Result<Vec<Work>, rusqlite::Error>>()?;
     // println!("work len {}", work.len());
     Ok(work)
 }
@@ -1281,8 +1308,112 @@ mod tests {
     use rusqlite::Connection;
 
     fn create_test_db(conn: &Connection) -> Result<(), Box<dyn Error>> {
-        // Create an empty database
-        db_update_0_3(conn)?;
+        // Create an empty database, latest version
+        db_setup_latest(conn)?;
+        Ok(())
+    }
+
+    fn work_column_names(conn: &Connection) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut stmt = conn.prepare("SELECT name FROM pragma_table_info('WORK')")?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(names)
+    }
+
+    /// Insert a work item into a v5 DB, with the given Payed columns
+    fn insert_work_v5(
+        conn: &Connection,
+        time_add: u32,
+        payed: u64,
+        payed_ref: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        conn.execute(
+            "INSERT INTO WORK (UNameO, UNameOWrkr, UNameU, UNameUWrkr, TDiff, TimeAdd, \
+                Payed, PayedTime, PayedRef, Committed, CommitBlocks, CommitFirstTime, CommitNextTime, Estimate) \
+                VALUES (1, 2, 3, 4, 100, ?1, ?2, 0, ?3, 5, 1, 7, 8, 9)",
+            rusqlite::params![time_add, payed, payed_ref],
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_5_6_drops_payed_columns() -> Result<(), Box<dyn Error>> {
+        let conn = Connection::open_in_memory()?;
+        db_setup_from_to(&conn, Some(0), Some(5))?;
+        assert!(work_column_names(&conn)?.contains(&"PayedRef".to_string()));
+        insert_work_v5(&conn, 1000, 0, "")?;
+        insert_work_v5(&conn, 2000, 0, "")?;
+
+        db_setup_from_to(&conn, Some(5), Some(6))?;
+        assert_eq!(get_current_db_version_opt(&conn)?, Some(6));
+        let cols = work_column_names(&conn)?;
+        for c in ["Payed", "PayedTime", "PayedRef"] {
+            assert!(!cols.contains(&c.to_string()), "{c} still present");
+        }
+        // The rest of the data is intact, and readable by the queries
+        let all = work_get_all(&conn, 0)?;
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].time_add, 1000.0);
+        assert_eq!(all[0].tdiff, 100);
+        assert_eq!(all[0].committed, 5);
+        assert_eq!(all[0].commit_blocks, 1);
+        assert_eq!(all[0].commit_first_time, 7);
+        assert_eq!(all[0].commit_next_time, 8);
+        assert_eq!(all[0].estimate, 9);
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_5_6_refuses_if_payed_used() -> Result<(), Box<dyn Error>> {
+        let conn = Connection::open_in_memory()?;
+        db_setup_from_to(&conn, Some(0), Some(5))?;
+        insert_work_v5(&conn, 1000, 0, "")?;
+        insert_work_v5(&conn, 2000, 0, "ref123")?;
+
+        assert!(db_setup_from_to(&conn, Some(5), Some(6)).is_err());
+        // Nothing changed
+        assert_eq!(get_current_db_version_opt(&conn)?, Some(5));
+        assert!(work_column_names(&conn)?.contains(&"PayedRef".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn test_work_insert_read_back() -> Result<(), Box<dyn Error>> {
+        let mut conn = Connection::open_in_memory()?;
+        create_test_db(&conn)?;
+        let tx = conn.transaction()?;
+        let w = Work::new(
+            0,
+            "user1".to_string(),
+            "wo".to_string(),
+            "upstream".to_string(),
+            "uw".to_string(),
+            0,
+            0,
+            0,
+            0,
+            131072,
+            1234.5,
+            11,
+            2,
+            33,
+            44,
+            55,
+        );
+        let _ = insert_work_struct_nocommit(&tx, w)?;
+        tx.commit()?;
+
+        let all = work_get_all(&conn, 0)?;
+        assert_eq!(all.len(), 1);
+        let r = &all[0];
+        assert_eq!(r.tdiff, 131072);
+        assert_eq!(r.time_add, 1234.5);
+        assert_eq!(r.committed, 11);
+        assert_eq!(r.commit_blocks, 2);
+        assert_eq!(r.commit_first_time, 33);
+        assert_eq!(r.commit_next_time, 44);
+        assert_eq!(r.estimate, 55);
         Ok(())
     }
 
@@ -1347,9 +1478,6 @@ mod tests {
             0,
             tdiff,
             time_add,
-            0,
-            0,
-            "".to_string(),
             0,
             0,
             0,
