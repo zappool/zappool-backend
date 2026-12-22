@@ -1,4 +1,5 @@
-use common_rs::common_db::{get_data_dir, get_db_file};
+use common_rs::common_db::{ensure_db_file_version, get_data_dir, get_db_file};
+use common_rs::db_pc::LATEST_DB_VERSION;
 use common_rs::db_ws::LATEST_DB_VERSION as WORKSTAT_DB_VERSION;
 use common_rs::db_ws_shards::WorkShards;
 use paycalc_rs::paycalc_earn::loop_iterations;
@@ -29,7 +30,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Connection::open_with_flags(dbfile_oceanmgr, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
 
     let dbfile = get_db_file("paycalc.db", false);
+    // Refuse to start with a DB that is not on the latest version
+    ensure_db_file_version(&dbfile, LATEST_DB_VERSION)
+        .map_err(|e| format!("paycalc DB: {e}; update it first, with __paycalc_setup_db"))?;
     let mut conn = Connection::open(&dbfile)?;
+    // Archives of old work items are written next to the DB
+    let archive_dir = get_data_dir();
 
     // Start Payreq loop in background thread
     thread::spawn(|| match payreq_loop_iterations() {
@@ -48,7 +54,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         });
     });
 
-    match loop_iterations(&mut conn, &workstat_shards, &conn_oceanmgr_ro) {
+    match loop_iterations(
+        &mut conn,
+        &workstat_shards,
+        &conn_oceanmgr_ro,
+        std::path::Path::new(&archive_dir),
+    ) {
         Err(e) => println!("Error: {e}"),
         Ok(_) => {}
     }

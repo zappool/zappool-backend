@@ -3,11 +3,12 @@ use crate::common_db::{
 };
 use crate::dto_pc::{Block, MinerSnapshot, PayRequest, Payment, Work};
 
-use rusqlite::{Connection, Params, Row, Transaction};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction};
 use std::error::Error;
 
-static BLOCKS_WINDOW: u8 = 8;
-pub static LATEST_DB_VERSION: u8 = 7;
+/// The number of blocks a work item gets commitments from; with that many, it is closed
+pub(crate) static BLOCKS_WINDOW: u8 = 8;
+pub static LATEST_DB_VERSION: u8 = 8;
 
 // Upgrade from an older version, versions taken from args
 pub fn db_setup(conn: &Connection) -> Result<(), Box<dyn Error>> {
@@ -44,6 +45,9 @@ fn db_setup_from_to(
     }
     if vfrom <= 6 && vto >= 7 {
         db_update_6_7(conn)?;
+    }
+    if vfrom <= 7 && vto >= 8 {
+        db_update_7_8(conn)?;
     }
 
     Ok(())
@@ -319,6 +323,69 @@ fn db_update_6_7(conn: &Connection) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// v8: Work archiving: old, closed WORK rows are moved into per-period archive DBs
+// (see db_pc_archive), their totals are kept in WORK_SUMMARY
+fn db_update_7_8(conn: &Connection) -> Result<(), Box<dyn Error>> {
+    // All or nothing: rolled back if any step fails (on drop without commit)
+    let tx = conn.unchecked_transaction()?;
+
+    let _ = ensure_db_version(&tx, 7)?;
+
+    // Table WORK_SUMMARY: totals of the archived work items, per period, user and pool
+    // PeriodStart -- start of the archived period
+    // UNameO -- original username id (USERLOOKUP)
+    // USPool -- upstream pool
+    // Cnt -- number of work items
+    // SumTDiff, SumCommitted, SumEstimate -- sums of WORK.TDiff, Committed (Msat), Estimate (Msat)
+    // MaxId, MaxTimeAdd -- Id and TimeAdd of the latest work item
+    // MaxCommitNextTime -- max of WORK.CommitNextTime
+    let _ = tx.execute(
+        "CREATE TABLE WORK_SUMMARY ( \
+            PeriodStart INTEGER NOT NULL, \
+            UNameO INTEGER NOT NULL, \
+            USPool INTEGER NOT NULL, \
+            Cnt INTEGER NOT NULL, \
+            SumTDiff INTEGER NOT NULL, \
+            SumCommitted INTEGER NOT NULL, \
+            SumEstimate INTEGER NOT NULL, \
+            MaxId INTEGER NOT NULL, \
+            MaxTimeAdd INTEGER NOT NULL, \
+            MaxCommitNextTime INTEGER NOT NULL, \
+            PRIMARY KEY (PeriodStart, UNameO, USPool), \
+            FOREIGN KEY (UNameO) REFERENCES USERLOOKUP(Id))",
+        [],
+    )?;
+    let _ = tx.execute(
+        "CREATE INDEX WorkSummaryUNameO ON WORK_SUMMARY (UNameO)",
+        [],
+    )?;
+
+    // Table WORK_ARCHIVE: the archived periods, one record each
+    // PeriodStart -- start of the archived period
+    // FileName -- the archive DB file (in the DB dir)
+    // Cnt, SumTDiff, SumCommitted, SumEstimate, MinId, MaxId -- of the archived work items
+    // TimeArchived -- when archived
+    let _ = tx.execute(
+        "CREATE TABLE WORK_ARCHIVE ( \
+            PeriodStart INTEGER PRIMARY KEY, \
+            FileName VARCHAR(100) NOT NULL, \
+            Cnt INTEGER NOT NULL, \
+            SumTDiff INTEGER NOT NULL, \
+            SumCommitted INTEGER NOT NULL, \
+            SumEstimate INTEGER NOT NULL, \
+            MinId INTEGER NOT NULL, \
+            MaxId INTEGER NOT NULL, \
+            TimeArchived INTEGER NOT NULL)",
+        [],
+    )?;
+
+    let _ = set_current_db_version(&tx, 8)?;
+
+    tx.commit()?;
+
+    Ok(())
+}
+
 pub fn get_status(conn: &Connection) -> Result<(i32, u32, u32, i32, u32), Box<dyn Error>> {
     let mut stmt = conn.prepare(
         "SELECT \
@@ -510,43 +577,67 @@ pub fn insert_work_struct_nocommit(
 //     Ok(res)
 // }
 
-pub fn get_work_count(conn: &Connection) -> Result<u32, Box<dyn Error>> {
-    let mut stmt = conn.prepare("SELECT COUNT(*) FROM WORK")?;
-    let cnt = stmt.query_one((), |row| Ok(row.get::<_, u32>(0).unwrap_or(0)))?;
+// Note on work totals: they include the archived work items (from WORK_SUMMARY, see db_pc_archive)
+
+/// Number of work items (incl. archived)
+pub fn get_work_count(conn: &Connection) -> Result<u64, Box<dyn Error>> {
+    let cnt: u64 = conn.query_row(
+        "SELECT \
+            (SELECT IFNULL(COUNT(*), 0) FROM WORK) + \
+            (SELECT IFNULL(SUM(Cnt), 0) FROM WORK_SUMMARY)",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(cnt)
 }
 
+/// Total committed, Msat (incl. archived)
 pub fn work_get_total_committed(conn: &Connection) -> Result<u64, Box<dyn Error>> {
-    let mut stmt = conn.prepare("SELECT SUM(Committed) FROM WORK")?;
-    let sum = stmt.query_one((), |row| Ok(row.get::<_, u64>(0).unwrap_or(0)))?;
-    // println!("work_get_total_committed {sum}");
+    let sum: u64 = conn.query_row(
+        "SELECT \
+            (SELECT IFNULL(SUM(Committed), 0) FROM WORK) + \
+            (SELECT IFNULL(SUM(SumCommitted), 0) FROM WORK_SUMMARY)",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(sum)
 }
 
+/// Total estimated, Msat (incl. archived)
 pub fn work_get_total_estimated(conn: &Connection) -> Result<u64, Box<dyn Error>> {
-    let mut stmt = conn.prepare("SELECT SUM(Estimate) FROM WORK")?;
-    let sum = stmt.query_one((), |row| Ok(row.get::<_, u64>(0).unwrap_or(0)))?;
-    // println!("{sum}")
+    let sum: u64 = conn.query_row(
+        "SELECT \
+            (SELECT IFNULL(SUM(Estimate), 0) FROM WORK) + \
+            (SELECT IFNULL(SUM(SumEstimate), 0) FROM WORK_SUMMARY)",
+        [],
+        |row| row.get(0),
+    )?;
     Ok(sum)
 }
 
-// Return total_committed, total_estimated, last_time for user
+// Return total_committed, total_estimated, last_time for user (incl. archived)
 pub fn work_get_user_totals(
     conn: &Connection,
     user_o_id: u32,
 ) -> Result<(u64, u64, u32), Box<dyn Error>> {
-    let mut stmt = conn.prepare(
-        "SELECT SUM(Committed) AS TotCommitted, SUM(Estimate) AS TotEstimate, MAX(CommitNextTime) AS LastTime \
-        FROM WORK WHERE UNameO == ?1;"
+    let totals = conn.query_row(
+        "SELECT \
+            (SELECT IFNULL(SUM(Committed), 0) FROM WORK WHERE UNameO == ?1) + \
+                (SELECT IFNULL(SUM(SumCommitted), 0) FROM WORK_SUMMARY WHERE UNameO == ?1), \
+            (SELECT IFNULL(SUM(Estimate), 0) FROM WORK WHERE UNameO == ?1) + \
+                (SELECT IFNULL(SUM(SumEstimate), 0) FROM WORK_SUMMARY WHERE UNameO == ?1), \
+            MAX( \
+                (SELECT IFNULL(MAX(CommitNextTime), 0) FROM WORK WHERE UNameO == ?1), \
+                (SELECT IFNULL(MAX(MaxCommitNextTime), 0) FROM WORK_SUMMARY WHERE UNameO == ?1))",
+        (user_o_id,),
+        |row| {
+            Ok((
+                row.get::<_, u64>(0)?,
+                row.get::<_, u64>(1)?,
+                row.get::<_, u32>(2)?,
+            ))
+        },
     )?;
-    let totals = stmt.query_one((user_o_id,), |row| {
-        Ok((
-            row.get::<_, u64>(0).unwrap_or(0),
-            row.get::<_, u64>(1).unwrap_or(0),
-            row.get::<_, u32>(2).unwrap_or(0),
-        ))
-    })?;
-    // println!("sum {:?}", sum);
     Ok(totals)
 }
 
@@ -634,7 +725,7 @@ pub fn work_get_affected_by_new_block(
     )
 }
 
-// Return all work items. Can be slow!
+// Return all work items, not archived ones. Can be slow!
 pub fn work_get_all(conn: &Connection, start_time: u32) -> Result<Vec<Work>, Box<dyn Error>> {
     _work_query_custom(conn, "WHERE TimeAdd >= ?1", (start_time,))
 }
@@ -655,13 +746,20 @@ pub fn work_get_for_estimate_update(
 }
 
 // Return the most recent work item (by time added), or None if there is none.
+// If there is none in WORK, it is taken from the archived work (WORK_SUMMARY), with only
+// db_id, uname_o_id, pool and time_add filled.
 // Note: usernames are not filled (to save on joins)
 pub fn work_get_recent(conn: &Connection) -> Result<Option<Work>, Box<dyn Error>> {
     let list = _work_query_custom(conn, "ORDER BY TimeAdd DESC LIMIT 1", ())?;
-    Ok(list.into_iter().next())
+    match list.into_iter().next() {
+        Some(w) => Ok(Some(w)),
+        None => _work_summary_recent(conn, None),
+    }
 }
 
 // Return the most recent work item (by time added) of a user, or None if there is none.
+// If there is none in WORK, it is taken from the archived work (WORK_SUMMARY), with only
+// db_id, uname_o_id, pool and time_add filled.
 // Note: usernames are not filled (to save on joins)
 pub fn work_get_user_recent(
     conn: &Connection,
@@ -672,11 +770,50 @@ pub fn work_get_user_recent(
         "WHERE UNameO == ?1 ORDER BY TimeAdd DESC LIMIT 1",
         (user_id,),
     )?;
-    Ok(list.into_iter().next())
+    match list.into_iter().next() {
+        Some(w) => Ok(Some(w)),
+        None => _work_summary_recent(conn, Some(user_id)),
+    }
+}
+
+// Private: the most recent archived work item (from WORK_SUMMARY), optionally of one user
+fn _work_summary_recent(
+    conn: &Connection,
+    user_id: Option<u32>,
+) -> Result<Option<Work>, Box<dyn Error>> {
+    let query = "SELECT MaxId, UNameO, USPool, MaxTimeAdd FROM WORK_SUMMARY \
+        WHERE ?1 IS NULL OR UNameO == ?1 \
+        ORDER BY MaxTimeAdd DESC, MaxId DESC LIMIT 1";
+    let res = conn
+        .query_row(query, (user_id,), |row| {
+            Ok(Work::new(
+                row.get::<_, u32>(0)?,
+                "?".to_string(),
+                "?".to_string(),
+                "?".to_string(),
+                "?".to_string(),
+                row.get::<_, u32>(1)?,
+                0,
+                0,
+                0,
+                0,
+                row.get::<_, u8>(2)?,
+                row.get::<_, f64>(3)?,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ))
+        })
+        .optional()?;
+    Ok(res)
 }
 
 // Private: a single aggregate value (COUNT or SUM) over the work items in a period
 // [start_time, end_time), optionally only for one user. NULL (e.g. SUM of no rows) is returned as 0.
+// Note: archived work items are not included; the period should be within the archiving
+// retention (see db_pc_archive::ARCHIVE_RETENTION_SECS).
 fn _work_aggregate_period(
     conn: &Connection,
     aggregate_expr: &str,
