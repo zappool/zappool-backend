@@ -1,6 +1,7 @@
 pub mod common;
 pub mod common_db;
 pub mod db_pc;
+pub mod db_pc_archive;
 pub mod db_ws;
 pub mod db_ws_shards;
 pub mod dto_pc;

@@ -1,6 +1,7 @@
 use crate::db_oc;
 
 use common_rs::db_pc as db;
+use common_rs::db_pc_archive::{archive_file_name, archive_next};
 use common_rs::db_ws_shards::WorkShards;
 use common_rs::dto_pc::{Block, MinerSnapshot, Work};
 use common_rs::pools::POOL_OCEAN;
@@ -10,6 +11,7 @@ use rusqlite::Connection;
 use std::collections::HashSet;
 use std::env;
 use std::error::Error;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -685,10 +687,37 @@ fn iteration(
     Ok(())
 }
 
+/// Archiving is checked this often (and right away again after archiving a period)
+const ARCHIVE_CHECK_INTERVAL_SECS: u64 = 600;
+
+/// Archive the oldest archivable period of work items, if any (see db_pc_archive).
+/// Returns true if a period was archived.
+fn archive_step(conn: &mut Connection, archive_dir: &Path, now: u64) -> bool {
+    match archive_next(conn, archive_dir, now) {
+        Ok(None) => false,
+        Ok(Some((start, totals))) => {
+            println!(
+                "Archived work period {start}: {} items (ids {}--{}), committed {} msat, into {}",
+                totals.cnt,
+                totals.min_id,
+                totals.max_id,
+                totals.sum_committed,
+                archive_file_name(start)
+            );
+            true
+        }
+        Err(err) => {
+            println!("ERROR in work archiving, {:?}", err);
+            false
+        }
+    }
+}
+
 pub fn loop_iterations(
     conn: &mut Connection,
     workstat_shards: &WorkShards,
     conn_oceanmgr_ro: &Connection,
+    archive_dir: &Path,
 ) -> Result<(), Box<dyn Error>> {
     // global birth_time
     let birth_time = env::var("PAYCALC_BIRTH_TIME")
@@ -706,6 +735,7 @@ pub fn loop_iterations(
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64();
+    let mut next_archive_check: u64 = 0;
 
     loop {
         match iteration(conn, workstat_shards, conn_oceanmgr_ro, &mut status) {
@@ -714,6 +744,19 @@ pub fn loop_iterations(
                 // Don't retry right away, fall through to the normal sleep
                 println!("ERROR in earn iteration, {:?}", err);
             }
+        }
+
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if now_secs >= next_archive_check {
+            next_archive_check = if archive_step(conn, archive_dir, now_secs) {
+                // Maybe there are more, check again in the next iteration
+                0
+            } else {
+                now_secs + ARCHIVE_CHECK_INTERVAL_SECS
+            };
         }
 
         next_time = next_time + sleep_secs;
