@@ -6,4 +6,5 @@ pub mod db_ws_shards;
 pub mod dto_pc;
 pub mod dto_ws;
 pub mod error_codes;
+pub mod pools;
 pub mod username;

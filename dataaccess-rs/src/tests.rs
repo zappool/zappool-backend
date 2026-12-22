@@ -2,6 +2,7 @@ use crate::server::{ServerHandle, start_server};
 use crate::status::*;
 use common_rs::db_pc;
 use common_rs::dto_pc::{Block, PayRequest, Payment, Work};
+use common_rs::pools::POOL_OCEAN;
 
 use axum::http::StatusCode;
 use rusqlite::{Connection, Transaction};
@@ -34,6 +35,7 @@ fn insert_work(
         0,
         0,
         tdiff,
+        POOL_OCEAN,
         time_add,
         0,
         0,
@@ -114,7 +116,7 @@ fn create_test_db(conn: &mut Connection, now: u32) -> Result<(), Box<dyn Error>>
         (now - 2 * DAY, "hash_2d", 300, 16_000_000_000_000),
         (now - DAY, "hash_1d", 200, 8_000_000_000_000),
     ] {
-        let b = Block::new(time, hash.to_string(), earned, 10, diff);
+        let b = Block::new(time, hash.to_string(), earned, 10, diff, POOL_OCEAN);
         db_pc::block_insert(&tx, &b, now)?;
     }
     tx.commit()?;

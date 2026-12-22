@@ -3,6 +3,7 @@ use crate::db_oc;
 use common_rs::db_pc as db;
 use common_rs::db_ws_shards::WorkShards;
 use common_rs::dto_pc::{Block, MinerSnapshot, Work};
+use common_rs::pools::POOL_OCEAN;
 
 use rusqlite::Connection;
 
@@ -167,6 +168,7 @@ fn retrieve_new_workitems(
             0,
             0,
             wi.tdiff,
+            wi.pool,
             wi.time_add,
             0,
             0,
@@ -231,7 +233,15 @@ fn retrieve_new_blocks(
 
     let conntx = conn.transaction()?;
     for bo in new_blocks {
-        let bp = Block::new(bo.time, bo.block_hash, bo.earned_sats, bo.pool_fee, 0);
+        // Blocks from ocean.db are from Ocean
+        let bp = Block::new(
+            bo.time,
+            bo.block_hash,
+            bo.earned_sats,
+            bo.pool_fee,
+            0,
+            POOL_OCEAN,
+        );
         let _ = db::block_insert(&conntx, &bp, now_utc)?;
     }
 
