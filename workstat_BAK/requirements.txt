@@ -1,5 +1,0 @@
-flask
-python-dotenv
-#sqlite3
-# requests - test only
-requests
