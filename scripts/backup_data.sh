@@ -36,6 +36,9 @@ do_copy()
     ls -dl $SRC
     # ls $DEST
     rsync -av --mkpath $SRC $DEST
+    echo "===Adjust owner, make it readable WARNING!"
+    chmod -R 755 $DEST
+    chown -R $USER:$USER $DEST
     echo "===Done, dest:"
     ls -alt $DEST
     echo "Backup:"
