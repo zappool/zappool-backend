@@ -13,7 +13,7 @@
       "field": "recent_age",
       "unit": "s",
       "decimals": 0,
-      "rule": { "type": "range", "ok": { "min": 0, "max": 60 }, "warning": { "min": 0, "max": 300 } }
+      "rule": { "type": "range", "ok": { "min": 0, "max": 90 }, "warning": { "min": 0, "max": 300 } }
     },
     {
       "id": "hashrate-1day",
@@ -35,8 +35,8 @@
       "field": "recent_age",
       "rule": {
         "type": "range",
-        "ok": { "min": 0, "max": 43200 },
-        "warning": { "min": 0, "max": 86400 }
+        "ok": { "min": 0, "max": 86400 },
+        "warning": { "min": 0, "max": 172800 }
       }
     },
     {
